@@ -1,0 +1,31 @@
+# Saphira - Configuracao Principal
+
+general:
+  language: pt_BR
+
+# Resource Pack
+resource-pack:
+  # Gerar resource pack automaticamente
+  auto-generate: true
+  # Metodo de distribuicao: geyser, external, none
+  distribution: geyser
+  # URL externa (se distribution = external)
+  external-url: ""
+
+# Emoji
+emoji:
+  # Habilitar emojis no chat
+  chat-enabled: true
+  # Maximo de emojis por mensagem (anti-spam)
+  max-per-message: 10
+  # Permitir emojis em placas
+  signs-enabled: true
+  # Permitir emojis em livros
+  books-enabled: true
+
+# Permissoes
+permissions:
+  # Permissao padrao para usar emojis
+  default-use: true
+  # Permissao padrao para dar emojis
+  default-give: false
