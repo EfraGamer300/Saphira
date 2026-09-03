@@ -61,11 +61,12 @@ public class SaphiraCommand implements CommandExecutor {
                 return true;
 
             case "gui":
-                if (!(sender instanceof Player)) {
+            case "menu":
+                if (!(sender instanceof Player player)) {
                     sender.sendMessage(ChatColor.RED + "Apenas jogadores!");
                     return true;
                 }
-                sender.sendMessage(ChatColor.YELLOW + "GUI em desenvolvimento...");
+                plugin.getGuiListener().openMain(player);
                 return true;
 
             default:
@@ -76,6 +77,7 @@ public class SaphiraCommand implements CommandExecutor {
 
     private void sendHelp(CommandSender sender) {
         sender.sendMessage(ChatColor.GOLD + "=== Saphira ===");
+        sender.sendMessage(ChatColor.YELLOW + "/saphira gui" + ChatColor.WHITE + " - Abrir menu de emojis");
         sender.sendMessage(ChatColor.YELLOW + "/saphira list [categoria]" + ChatColor.WHITE + " - Listar emojis");
         sender.sendMessage(ChatColor.YELLOW + "/saphira info <emoji>" + ChatColor.WHITE + " - Info do emoji");
         sender.sendMessage(ChatColor.YELLOW + "/saphira categories" + ChatColor.WHITE + " - Listar categorias");
