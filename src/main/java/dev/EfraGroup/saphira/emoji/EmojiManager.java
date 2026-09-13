@@ -4,7 +4,9 @@ import dev.EfraGroup.saphira.Saphira;
 import org.bukkit.entity.Player;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public class EmojiManager {
@@ -68,13 +70,27 @@ public class EmojiManager {
     /**
      * Get all emojis usable by player
      */
-    public java.util.List<Emoji> getUsableEmojis(Player player) {
-        java.util.List<Emoji> usable = new java.util.ArrayList<>();
+    public List<Emoji> getUsableEmojis(Player player) {
+        List<Emoji> usable = new java.util.ArrayList<>();
         for (Emoji emoji : plugin.getEmojiRegistry().getEmojis()) {
             if (canUseEmoji(player, emoji)) {
                 usable.add(emoji);
             }
         }
         return usable;
+    }
+
+    /**
+     * Get all available categories (delegates to EmojiRegistry)
+     */
+    public Set<String> getCategories() {
+        return plugin.getEmojiRegistry().getCategories();
+    }
+
+    /**
+     * Get all emojis in a category (delegates to EmojiRegistry)
+     */
+    public List<Emoji> getEmojisByCategory(String category) {
+        return plugin.getEmojiRegistry().getEmojisByCategory(category);
     }
 }
