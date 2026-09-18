@@ -102,46 +102,48 @@ cp build/libs/Saphira-*.jar plugins/
 ```
 
 **Primeiro inicio:**
-1. O plugin gera a resource pack automaticamente
-2. Distribua a pack para jogadores (via Geyser ou host proprio)
-3. Use `/saphira reload` para aplicar
+1. O plugin cria `plugins/Saphira/emojis.yml` e `plugins/Saphira/textures/`
+2. Coloque as PNGs em `plugins/Saphira/textures/<id>.png` (veja o LEIA-ME da pasta)
+3. Rode `/saphira pack`: monta o pack, gera o zip e distribui
+4. Confira o console: ele diz quantos emojis entraram, o `pack_format`, a URL e quem recusou o pack
 
 ---
 
 ## Configuração
 
 ```yaml
-# config.yml
-general:
-  language: pt_BR
-  resource-pack:
-    auto-generate: true
-    distribution: geyser  # geyser, external, none
-    external-url: ""
+# config.yml (resumo; os comentários completos estão no arquivo)
+resource-pack:
+  auto-generate: true
+  distribution: internal   # internal | external | geyser | none
+  external-url: ""
+  send-on-join: true
+  required: false
+  pack-format: auto        # 1.21.8 = 64; auto detecta pela versão do servidor
+  supported-formats: "15-999"
+  host:
+    enabled: true
+    bind: "0.0.0.0"
+    port: 8080
+    public-url: ""         # ex: http://meuip:8080/saphira.zip
+  geyser-pack-folder: ""   # vazio = detecta plugins/Geyser-*/packs
 
-items:
-  max-custom-model-data: 10000
-  allow-duplicate-names: false
-
-blocks:
-  world-generation: true
-  max-custom-blocks: 500
-
-performance:
-  cache-textures: true
-  async-loading: true
-  max-cache-size: 1000
-
-bedrock:
-  enabled: true
-  use-forms: true
-  fix-transparency: true
-
-permissions:
-  default-give: true
-  default-craft: true
-  default-place: true
+emoji:
+  chat-enabled: true
+  max-per-message: 10      # 0 desliga o limite
+  signs-enabled: true
+  books-enabled: true
+  font-height: 9           # altura do glifo na linha
+  font-ascent: 7
 ```
+
+Permissões (declaradas no `plugin.yml`):
+
+| Permissão | Padrão | Para que serve |
+|-----------|--------|----------------|
+| `saphira.use` | todos | Usar emojis no chat, placas, livros e no menu |
+| `saphira.admin` | op | `/saphira reload`, `/saphira pack` |
+| `saphira.give` | op | Reservada para o sistema de stickers (ainda não implementado) |
 
 ---
 
@@ -149,15 +151,16 @@ permissions:
 
 | Comando | Descrição |
 |---------|-----------|
-| `/saphira` | Menu principal |
-| `/saphira give <item> [player] [qtd]` | Dar item customizado |
-| `/saphira list` | Listar todos os itens |
-| `/saphira info <item>` | Informações do item |
-| `/saphira recipe <item>` | Ver crafting do item |
-| `/saphira reload` | Recarregar configs |
-| `/saphira import <arquivo>` | Importar itens de arquivo |
-| `/saphira export <item>` | Exportar item para arquivo |
-| `/saphira pack` | Gerar resource pack |
+| `/saphira gui` | Menu de emojis (categorias → emojis, com paginação) |
+| `/saphira list [categoria]` | Listar emojis (com o caractere e aviso de textura faltando) |
+| `/saphira info <emoji>` | Código, codepoint (`char`), textura, tamanho, permissão |
+| `/saphira categories` | Listar categorias |
+| `/saphira search <termo>` | Buscar emoji |
+| `/saphira pack` | Gerar o pack, zipar e distribuir (admin) |
+| `/saphira reload` | Recarregar config/emojis, regenerar e reenviar o pack (admin) |
+| `/saphira give` | Reservado para stickers (admin) |
+
+Tab complete em todos os subcomandos, categorias e ids.
 
 ---
 
@@ -205,64 +208,61 @@ Saphira.events().onItemUse(event -> {
 ```
 Saphira/
 ├── src/main/java/dev/EfraGroup/saphira/
-│   ├── Saphira.java             # Classe principal
-│   ├── api/                     # API publica
-│   │   ├── SaphiraApi.java
-│   │   ├── ItemBuilder.java
-│   │   ├── BlockBuilder.java
-│   │   └── events/
-│   ├── items/                   # Sistema de itens
-│   │   ├── ItemRegistry.java
-│   │   ├── CustomItem.java
-│   │   ├── ItemManager.java
-│   │   └── types/               # Tipos especificos
-│   │       ├── CustomTool.java
-│   │       ├── CustomWeapon.java
-│   │       ├── CustomArmor.java
-│   │       └── CustomFood.java
-│   ├── blocks/                  # Sistema de blocos
-│   │   ├── BlockRegistry.java
-│   │   ├── CustomBlock.java
-│   │   └── WorldGenerator.java
-│   ├── models/                  # Modelos 3D
-│   │   ├── ModelManager.java
-│   │   └── ModelLoader.java
-│   ├── textures/                # Texturas
-│   │   ├── TextureManager.java
-│   │   └── ResourcePackGenerator.java
-│   ├── sounds/                  # Sons
-│   │   ├── SoundManager.java
-│   │   └── SoundRegistry.java
-│   ├── recipe/                  # Crafting
-│   │   ├── RecipeManager.java
-│   │   └── CustomRecipe.java
-│   ├── gui/                     # Interfaces
-│   │   ├── AdminGUI.java
-│   │   ├── ItemBrowser.java
-│   │   └── RecipeViewer.java
-│   ├── commands/                # Comandos
-│   │   ├── SaphiraCommand.java
-│   │   └── GiveCommand.java
-│   ├── listener/                # Eventos
-│   │   ├── ItemListener.java
-│   │   ├── BlockListener.java
-│   │   └── CraftListener.java
-│   └── utils/                   # Utilitarios
-│       ├── ConfigManager.java
-│       ├── PermissionUtils.java
-│       └── ItemUtils.java
+│   ├── Saphira.java                 # Classe principal (wiring)
+│   ├── api/SaphiraApi.java          # API publica
+│   ├── emoji/
+│   │   ├── Emoji.java               # Modelo (id, code, char, textura, permissao...)
+│   │   ├── EmojiRegistry.java       # emojis.yml, codepoints e indice por codigo
+│   │   ├── EmojiManager.java        # Traducao :code: -> caractere (Component e String)
+│   │   └── EmojiUtils.java          # Codec do codepoint PUA
+│   ├── resource/
+│   │   ├── ResourcePackGenerator.java  # pack.mcmeta, fonte, zip + SHA-1
+│   │   ├── ResourcePackServer.java     # Servidor HTTP embutido do zip
+│   │   └── ResourcePackDelivery.java   # URL, Geyser e envio aos jogadores
+│   ├── gui/
+│   │   ├── EmojiGUI.java            # Menu de categorias e de emojis
+│   │   ├── EmojiGUIListener.java    # Cliques
+│   │   └── EmojiMenuHolder.java     # Estado do menu + acao por slot
+│   ├── listener/
+│   │   ├── ChatListener.java        # AsyncChatEvent
+│   │   ├── SignListener.java        # Placas
+│   │   ├── BookListener.java        # Livros
+│   │   └── ResourcePackListener.java# Join + status do pack
+│   ├── commands/SaphiraCommand.java # /saphira + tab complete
+│   └── utils/ConfigManager.java
 ├── src/main/resources/
 │   ├── plugin.yml
-│   ├── config.yml
-│   └── items/                   # Definicoes de itens
-│       ├── tools.yml
-│       ├── weapons.yml
-│       ├── armor.yml
-│       ├── food.yml
-│       └── blocks.yml
+│   └── config.yml
 ├── build.gradle
 └── settings.gradle
 ```
+
+Gerados em runtime (dentro de `plugins/Saphira/`):
+
+```
+emojis.yml                    # definicao dos emojis (code, char, textura, categoria...)
+textures/<id>.png             # suas texturas (uma PNG por emoji)
+resource-pack/                # pack montado (pode inspecionar/abrir no jogo)
+Saphira-ResourcePack.zip      # zip servido aos clientes
+```
+
+## Como o resource pack é montado
+
+1. Cada emoji tem um **codepoint fixo** na Private Use Area (U+E000–U+F8FF), salvo em `emojis.yml` no campo `char`. É esse caractere que fica gravado no chat, nas placas e nos livros — por isso ele nunca é redistribuído.
+2. As PNGs de `textures/` são copiadas para `assets/saphira/textures/emoji/<id>.png`.
+3. `assets/saphira/font/emojis.json` ganha um provider `bitmap` por emoji (`ascent`/`height` da config, ou o override do emoji).
+4. O `assets/minecraft/font/default.json` do **vanilla é reescrito** com as fontes originais (`include/space`, `include/default`, `include/unifont`) mais um `reference` para `saphira:emojis`, colocado **antes** do unifont — sem isso o unifont pode reivindicar o caractere e o emoji não aparece. Um arquivo em `saphira/font` sozinho não é aplicado pelo cliente.
+5. `pack.mcmeta` leva o `pack_format` da versão do servidor (lido do `version.json` do jar, ou tabela conhecida: 1.21.8 = 64) e a faixa `supported_formats`.
+6. O zip (raiz do pack, não a pasta) é gerado e o **SHA-1** dele é o mesmo enviado em `setResourcePack`.
+
+Se outro plugin também sobrescrever `minecraft:default.json`, o pack que o cliente carregar por último vence — é o mesmo conflito que ItemsAdder/Oraxen têm entre si.
+
+## Limitações conhecidas
+
+- **Bedrock/Geyser não renderiza fonte customizada da Java Edition**: copiamos o zip para a pasta de packs do Geyser, mas o emoji no chat não aparece no Bedrock (limitação da plataforma, não do plugin).
+- **`animated: true` não anima**: font bitmap do vanilla não suporta animação; o emoji é colado como está (o admin recebe um aviso no `/saphira pack`).
+- **Cliente sem o pack** vê o caractere vazio (é o preço de usar a Private Use Area).
+- O limite da PUA é 6400 emojis.
 
 ---
 

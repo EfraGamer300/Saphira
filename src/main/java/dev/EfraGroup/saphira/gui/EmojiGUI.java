@@ -15,160 +15,240 @@ import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
 /**
- * GUI de seleção de emojis
+ * GUI de emojis em duas telas: categorias e os emojis de uma categoria, com
+ * paginacao.
+ *
+ * <p>Os itens usam {@link Component} de verdade: o codigo antigo escrevia
+ * {@code Component.text("§e§lNome")}, e o Adventure nao interpreta {@code §} -
+ * o jogador via um "§e§l" literal antes do nome.</p>
  */
 public class EmojiGUI {
 
+    private static final int ROWS = 6;
+    private static final int CONTENT_START = 9;
+    private static final int CONTENT_END = 45; // exclusivo
+    private static final int PAGE_SIZE = CONTENT_END - CONTENT_START;
+
     private final Saphira plugin;
     private final EmojiManager emojiManager;
-    private static final String GUI_TITLE = "§8§lEmojis - Categoria: ";
-    private static final int GUI_SIZE = 54;
 
     public EmojiGUI(Saphira plugin, EmojiManager emojiManager) {
         this.plugin = plugin;
         this.emojiManager = emojiManager;
     }
 
-    /**
-     * Abre a GUI principal de categorias
-     */
-    public void openMainMenu(Player player) {
-        Set<String> categories = emojiManager.getCategories();
-        int size = Math.min(54, ((categories.size() + 8) / 9) * 9 + 18);
-        if (size < 27) size = 27;
+    /* ========================================================
+     *  TELAS
+     * ======================================================== */
 
-        Inventory gui = Bukkit.createInventory(null, size, Component.text("§8§lCategorias de Emojis"));
+    public void openCategories(Player player, int page) {
+        List<String> categories = new ArrayList<>(emojiManager.getCategories());
+        int maxPage = maxPage(categories.size());
+        int current = clamp(page, maxPage);
 
-        // Decoração
-        ItemStack filler = createItem(Material.GRAY_STAINED_GLASS_PANE, " ");
-        for (int i = 0; i < 9; i++) {
-            gui.setItem(i, filler);
-        }
+        EmojiMenuHolder holder = new EmojiMenuHolder(EmojiMenuHolder.Type.CATEGORIES, null, current);
+        Inventory gui = create(holder, Component.text("Emojis").color(NamedTextColor.DARK_GRAY).decorate(TextDecoration.BOLD));
 
-        // Info
-        ItemStack info = createItem(Material.PLAYER_HEAD,
-                "§e§lSeus Emojis",
-                "§7Você tem §a" + emojiManager.getUsableEmojis(player).size() + " §7emojis",
-                "",
-                "§7Clique em uma categoria abaixo!"
-        );
-        gui.setItem(4, info);
+        decorateHeader(gui, player);
 
-        // Categorias
-        int slot = 9;
-        for (String category : categories) {
-            Material mat = getMaterialForCategory(category);
+        int slot = CONTENT_START;
+        for (String category : slice(categories, current)) {
             List<Emoji> emojis = emojiManager.getEmojisByCategory(category);
+            List<Component> lore = new ArrayList<>();
+            lore.add(Component.text(emojis.size() + " emoji(s)").color(NamedTextColor.GRAY));
+            lore.add(Component.text("Clique para abrir").color(NamedTextColor.YELLOW));
 
-            ItemStack categoryItem = createItem(mat,
-                    "§f§l" + capitalize(category),
-                    "§7" + emojis.size() + " emojis",
-                    "",
-                    "§eClique para ver!"
+            ItemStack item = item(
+                materialForCategory(category),
+                Component.text(capitalize(category)).color(NamedTextColor.WHITE).decorate(TextDecoration.BOLD),
+                lore,
+                false
             );
-            gui.setItem(slot++, categoryItem);
+            holder.setAction(slot, EmojiMenuHolder.categoryAction(category));
+            gui.setItem(slot, item);
+            slot++;
         }
 
+        decorateFooter(holder, gui, current, maxPage, false);
         player.openInventory(gui);
     }
 
-    /**
-     * Abre a GUI de uma categoria específica
-     */
-    public void openCategory(Player player, String category) {
+    public void openCategory(Player player, String category, int page) {
         List<Emoji> emojis = emojiManager.getEmojisByCategory(category);
+        int maxPage = maxPage(emojis.size());
+        int current = clamp(page, maxPage);
 
-        int rows = ((emojis.size() + 6) / 7) + 2;
-        if (rows < 3) rows = 3;
-        if (rows > 6) rows = 6;
-        int size = rows * 9;
-
-        Inventory gui = Bukkit.createInventory(null, size, Component.text(GUI_TITLE + capitalize(category)));
-
-        // Decoração topo
-        ItemStack filler = createItem(Material.BLACK_STAINED_GLASS_PANE, " ");
-        for (int i = 0; i < 9; i++) {
-            gui.setItem(i, filler);
-        }
-
-        // Botão voltar
-        ItemStack back = createItem(Material.ARROW,
-                "§c§l← Voltar",
-                "§7Voltar para categorias"
+        EmojiMenuHolder holder = new EmojiMenuHolder(EmojiMenuHolder.Type.EMOJIS, category, current);
+        Inventory gui = create(
+            holder,
+            Component.text("Emojis - " + capitalize(category)).color(NamedTextColor.DARK_GRAY).decorate(TextDecoration.BOLD)
         );
-        gui.setItem(4, back);
 
-        // Emojis
-        int slot = 9;
-        for (Emoji emoji : emojis) {
-            boolean hasPermission = emojiManager.canUseEmoji(player, emoji);
-            String prefix = hasPermission ? "§f" : "§c✘ ";
+        decorateHeader(gui, player);
 
-            List<String> lore = new ArrayList<>();
-            lore.add("§7Código: §f" + emoji.getCode());
-            lore.add("§7Categoria: §f" + capitalize(emoji.getCategory()));
-            lore.add("");
+        int slot = CONTENT_START;
+        for (Emoji emoji : slice(emojis, current)) {
+            boolean usable = emojiManager.canUseEmoji(player, emoji);
+            boolean hasTexture = plugin.getEmojiRegistry().hasTexture(emoji);
 
-            if (hasPermission) {
-                lore.add("§eClique para copiar!");
-            } else {
-                lore.add("§cSem permissão!");
+            List<Component> lore = new ArrayList<>();
+            lore.add(Component.text("Codigo: ").color(NamedTextColor.GRAY)
+                .append(Component.text(emoji.getCode()).color(NamedTextColor.WHITE)));
+            lore.add(Component.text("Categoria: ").color(NamedTextColor.GRAY)
+                .append(Component.text(capitalize(emoji.getCategory())).color(NamedTextColor.WHITE)));
+            lore.add(Component.empty());
+
+            if (!usable) {
+                lore.add(Component.text("Sem permissao").color(NamedTextColor.RED));
                 if (emoji.hasPermission()) {
-                    lore.add("§7Precisa: §f" + emoji.getPermission());
+                    lore.add(Component.text("Precisa: " + emoji.getPermission()).color(NamedTextColor.GRAY));
                 }
+            } else {
+                lore.add(Component.text("Clique para inserir no chat").color(NamedTextColor.YELLOW));
+            }
+            if (!hasTexture) {
+                lore.add(Component.text("Sem textura no pack (avise um admin)").color(NamedTextColor.RED));
             }
 
-            ItemStack emojiItem = createItem(getMaterialForEmoji(emoji),
-                    prefix + emoji.getId(),
-                    lore.toArray(new String[0])
-            );
+            Component name = Component.empty()
+                .append(Component.text(emoji.getCharacter() + " "))
+                .append(Component.text(emoji.getId()).color(usable ? NamedTextColor.WHITE : NamedTextColor.DARK_GRAY));
 
-            if (hasPermission && emoji.isGlow()) {
-                emojiItem.addEnchantment(org.bukkit.enchantments.Enchantment.UNBREAKING, 1);
-            }
-
-            gui.setItem(slot++, emojiItem);
-
-            if (slot >= size - 9) break;
+            ItemStack item = item(materialForEmoji(emoji), name, lore, usable && emoji.isGlow());
+            holder.setAction(slot, EmojiMenuHolder.emojiAction(emoji.getId()));
+            gui.setItem(slot, item);
+            slot++;
         }
 
-        // Decoração baixo
-        for (int i = size - 9; i < size; i++) {
-            if (gui.getItem(i) == null) {
-                gui.setItem(i, filler);
-            }
-        }
-
+        decorateFooter(holder, gui, current, maxPage, true);
         player.openInventory(gui);
     }
 
-    /**
-     * Cria um item com nome e lore
-     */
-    private ItemStack createItem(Material material, String name, String... lore) {
-        ItemStack item = new ItemStack(material);
-        ItemMeta meta = item.getItemMeta();
+    /* ========================================================
+     *  PARTES FIXAS
+     * ======================================================== */
 
-        meta.displayName(Component.text(name).decoration(TextDecoration.ITALIC, false));
-
-        List<Component> loreComponents = new ArrayList<>();
-        for (String line : lore) {
-            loreComponents.add(Component.text(line).decoration(TextDecoration.ITALIC, false));
+    private void decorateHeader(Inventory gui, Player player) {
+        ItemStack filler = item(Material.GRAY_STAINED_GLASS_PANE, Component.text(" "), List.of(), false);
+        for (int slot = 0; slot < CONTENT_START; slot++) {
+            gui.setItem(slot, filler);
         }
-        meta.lore(loreComponents);
 
-        item.setItemMeta(meta);
-        return item;
+        List<Component> lore = new ArrayList<>();
+        lore.add(Component.text("Disponiveis para voce: ").color(NamedTextColor.GRAY)
+            .append(Component.text(String.valueOf(emojiManager.countUsableEmojis(player))).color(NamedTextColor.GREEN)));
+        lore.add(Component.text("Escreva ").color(NamedTextColor.GRAY)
+            .append(Component.text(":codigo:").color(NamedTextColor.YELLOW))
+            .append(Component.text(" no chat, placa ou livro.").color(NamedTextColor.GRAY)));
+
+        gui.setItem(4, item(
+            Material.PLAYER_HEAD,
+            Component.text("Seus emojis").color(NamedTextColor.AQUA).decorate(TextDecoration.BOLD),
+            lore,
+            false
+        ));
     }
 
-    /**
-     * Retorna o material baseado na categoria
-     */
-    private Material getMaterialForCategory(String category) {
-        return switch (category.toLowerCase()) {
+    private void decorateFooter(EmojiMenuHolder holder, Inventory gui, int page, int maxPage, boolean hasBack) {
+        ItemStack filler = item(Material.BLACK_STAINED_GLASS_PANE, Component.text(" "), List.of(), false);
+        for (int slot = CONTENT_END; slot < ROWS * 9; slot++) {
+            gui.setItem(slot, filler);
+        }
+
+        if (page > 0) {
+            holder.setAction(45, EmojiMenuHolder.pageAction(page - 1));
+            gui.setItem(45, item(
+                Material.ARROW,
+                Component.text("<- Anterior").color(NamedTextColor.YELLOW),
+                List.of(Component.text("Pagina " + page).color(NamedTextColor.GRAY)),
+                false
+            ));
+        }
+
+        holder.setAction(46, EmojiMenuHolder.ACTION_CLOSE);
+        gui.setItem(46, item(
+            Material.BARRIER,
+            Component.text("Fechar").color(NamedTextColor.RED),
+            List.of(Component.text("Fecha o menu").color(NamedTextColor.GRAY)),
+            false
+        ));
+
+        if (hasBack) {
+            holder.setAction(48, EmojiMenuHolder.ACTION_BACK);
+            gui.setItem(48, item(
+                Material.HOPPER,
+                Component.text("Voltar").color(NamedTextColor.YELLOW),
+                List.of(Component.text("Volta para as categorias").color(NamedTextColor.GRAY)),
+                false
+            ));
+        }
+
+        gui.setItem(49, item(
+            Material.PAPER,
+            Component.text("Pagina " + (page + 1) + "/" + (maxPage + 1)).color(NamedTextColor.WHITE),
+            List.of(Component.text("Use as setas para navegar").color(NamedTextColor.GRAY)),
+            false
+        ));
+
+        if (page < maxPage) {
+            holder.setAction(52, EmojiMenuHolder.pageAction(page + 1));
+            gui.setItem(52, item(
+                Material.ARROW,
+                Component.text("Proxima ->").color(NamedTextColor.YELLOW),
+                List.of(Component.text("Pagina " + (page + 2)).color(NamedTextColor.GRAY)),
+                false
+            ));
+        }
+    }
+
+    private Inventory create(EmojiMenuHolder holder, Component title) {
+        Inventory gui = Bukkit.createInventory(holder, ROWS * 9, title);
+        holder.setInventory(gui);
+        return gui;
+    }
+
+    /* ========================================================
+     *  UTILIDADES
+     * ======================================================== */
+
+    private int maxPage(int total) {
+        return Math.max(0, (total - 1) / PAGE_SIZE);
+    }
+
+    private int clamp(int page, int maxPage) {
+        return Math.max(0, Math.min(page, maxPage));
+    }
+
+    private <T> List<T> slice(List<T> list, int page) {
+        int from = Math.min(page * PAGE_SIZE, list.size());
+        int to = Math.min(from + PAGE_SIZE, list.size());
+        return list.subList(from, to);
+    }
+
+    private ItemStack item(Material material, Component name, List<Component> lore, boolean glint) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.displayName(name.decoration(TextDecoration.ITALIC, false));
+            if (lore != null && !lore.isEmpty()) {
+                List<Component> lines = new ArrayList<>();
+                for (Component line : lore) {
+                    lines.add(line.decoration(TextDecoration.ITALIC, false));
+                }
+                meta.lore(lines);
+            }
+            if (glint) {
+                meta.setEnchantmentGlintOverride(true);
+            }
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    private Material materialForCategory(String category) {
+        return switch (category.toLowerCase(java.util.Locale.ROOT)) {
             case "racing" -> Material.GOLDEN_HORSE_ARMOR;
             case "competition" -> Material.DIAMOND;
             case "actions" -> Material.IRON_SWORD;
@@ -181,10 +261,7 @@ public class EmojiGUI {
         };
     }
 
-    /**
-     * Retorna o material baseado no emoji
-     */
-    private Material getMaterialForEmoji(Emoji emoji) {
+    private Material materialForEmoji(Emoji emoji) {
         return switch (emoji.getId()) {
             case "checkered_flag" -> Material.BLACK_WOOL;
             case "yellow_flag" -> Material.YELLOW_WOOL;
@@ -205,8 +282,8 @@ public class EmojiGUI {
         };
     }
 
-    private String capitalize(String str) {
-        if (str == null || str.isEmpty()) return str;
-        return str.substring(0, 1).toUpperCase() + str.substring(1);
+    private String capitalize(String text) {
+        if (text == null || text.isEmpty()) return text;
+        return text.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + text.substring(1);
     }
 }

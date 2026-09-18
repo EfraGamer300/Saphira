@@ -6,12 +6,18 @@ public class Emoji {
 
     private final String id;
     private final String code;
+    /** Unicode codepoint (PUA) that renders this emoji; persisted in emojis.yml as {@code char}. */
+    private int codepoint = -1;
     private String texture;
+    /** Pixel size of the PNG, only informative (used in the missing texture report). */
     private int size;
     private String category;
     private boolean animated;
     private boolean glow;
     private String permission;
+    /** Optional per emoji font overrides; {@code null} means "use the config default". */
+    private Integer height;
+    private Integer ascent;
 
     public Emoji(String id, String code) {
         this.id = id;
@@ -28,6 +34,23 @@ public class Emoji {
 
     public String getCode() {
         return code;
+    }
+
+    /** Normalized code without the colons, the key used by the lookups. */
+    public String getCodeKey() {
+        return EmojiUtils.normalizeCode(code);
+    }
+
+    public int getCodepoint() {
+        return codepoint;
+    }
+
+    public void setCodepoint(int codepoint) {
+        this.codepoint = codepoint;
+    }
+
+    public boolean hasCodepoint() {
+        return EmojiUtils.isValidCodepoint(codepoint);
     }
 
     public String getTexture() {
@@ -51,7 +74,7 @@ public class Emoji {
     }
 
     public void setCategory(String category) {
-        this.category = category;
+        this.category = category == null || category.isBlank() ? "general" : category;
     }
 
     public boolean isAnimated() {
@@ -82,9 +105,26 @@ public class Emoji {
         return permission != null && !permission.isEmpty();
     }
 
+    /** Font height override, {@code null} when the emoji uses the config default. */
+    public Integer getHeight() {
+        return height;
+    }
+
+    public void setHeight(Integer height) {
+        this.height = height;
+    }
+
+    /** Font ascent override, {@code null} when the emoji uses the config default. */
+    public Integer getAscent() {
+        return ascent;
+    }
+
+    public void setAscent(Integer ascent) {
+        this.ascent = ascent;
+    }
+
     public String getCharacter() {
-        // Returns the Unicode character for this emoji
-        return EmojiUtils.idToCharacter(id);
+        return EmojiUtils.toCharacter(codepoint);
     }
 
     @Override
@@ -106,6 +146,7 @@ public class Emoji {
                 "id='" + id + '\'' +
                 ", code='" + code + '\'' +
                 ", category='" + category + '\'' +
+                ", codepoint=" + codepoint +
                 '}';
     }
 }

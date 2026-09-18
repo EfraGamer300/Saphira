@@ -3,29 +3,75 @@
 general:
   language: pt_BR
 
-# Resource Pack
+# ---------------------------------------------------------------
+# Resource pack
+#
+# O pack e o que faz o emoji aparecer: cada emoji tem um caractere na
+# Private Use Area (U+E000+) e uma textura PNG registrada na fonte
+# minecraft:default. Sem o pack o cliente mostra o caractere vazio.
+# ---------------------------------------------------------------
 resource-pack:
-  # Gerar resource pack automaticamente
+  # Gera o pack no enable e a cada /saphira reload
   auto-generate: true
-  # Metodo de distribuicao: geyser, external, none
-  distribution: geyser
-  # URL externa (se distribution = external)
+
+  # Como o pack chega no cliente:
+  #   internal - servidor HTTP embutido no proprio plugin (precisa da porta livre)
+  #   external - usa external-url (voce hospeda o zip)
+  #   geyser   - copia o zip para plugins/Geyser-*/packs (Bedrock) e, com o
+  #              servidor embutido ligado, serve os jogadores Java tambem
+  #   none     - apenas gera o zip
+  distribution: internal
+
+  # URL publica do zip quando distribution: external
   external-url: ""
 
-# Emoji
+  # Enviar o pack para quem entra
+  send-on-join: true
+
+  # Obrigar o download (o jogador nao entra sem aceitar o pack)
+  required: false
+
+  # pack_format do pack.mcmeta. "auto" descobre pela versao do servidor
+  # (1.21.8 = 64). O numero certo so evita o aviso de versao no cliente.
+  pack-format: auto
+
+  # Faixa de versoes que o pack aceita, no formato min-max
+  supported-formats: "15-999"
+
+  # Descricao que aparece na lista de packs do cliente
+  description: "§b§lSaphira §7- Emojis"
+
+  host:
+    # Servidor HTTP embutido (com.sun.net.httpserver) que entrega o zip
+    enabled: true
+    bind: "0.0.0.0"
+    port: 8080
+    # URL que vai para os jogadores. Vazio = monta com o server-ip + porta
+    # (defina se o servidor estiver atras de proxy/NAT):
+    #   public-url: "http://meuip:8080/saphira.zip"
+    public-url: ""
+
+  # Pasta de packs do Geyser. Vazio = detecta plugins/Geyser-*/packs
+  geyser-pack-folder: ""
+
+# ---------------------------------------------------------------
+# Emojis
+# ---------------------------------------------------------------
 emoji:
-  # Habilitar emojis no chat
+  # Trocar :codigo: pelo emoji no chat
   chat-enabled: true
-  # Maximo de emojis por mensagem (anti-spam)
+
+  # Maximo de emojis por mensagem (anti-spam); 0 desliga o limite
   max-per-message: 10
-  # Permitir emojis em placas
+
+  # Permitir emojis em placas (escritas e editadas)
   signs-enabled: true
-  # Permitir emojis em livros
+
+  # Permitir emojis em livros (ao fechar/assinar o livro)
   books-enabled: true
 
-# Permissoes
-permissions:
-  # Permissao padrao para usar emojis
-  default-use: true
-  # Permissao padrao para dar emojis
-  default-give: false
+  # Altura do glifo na linha, em pixels de fonte, e quantos pixels ficam
+  # acima da linha de base. Emojis grandes: 16/8. Emojis discretos: 9/7.
+  # Pode ser sobrescrito por emoji no emojis.yml (height/ascent).
+  font-height: 9
+  font-ascent: 7
