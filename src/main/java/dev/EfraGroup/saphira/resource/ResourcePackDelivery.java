@@ -7,6 +7,9 @@ import org.bukkit.entity.Player;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -118,8 +121,10 @@ public class ResourcePackDelivery {
         }
 
         if (resend) {
-            int sent = sendToAll();
-            plugin.getLogger().info("Resource pack reenviado para " + sent + " jogador(es).");
+            plugin.getServer().getGlobalRegionScheduler().execute(plugin, () -> {
+                int sent = sendToAll();
+                plugin.getLogger().info("Resource pack reenviado para " + sent + " jogador(es).");
+            });
         }
     }
 
@@ -132,11 +137,45 @@ public class ResourcePackDelivery {
             return publicUrl.trim();
         }
 
+        // O bind configurado e o IP que o admin expos (NAT/port-forward no
+        // Pterodactyl): usa ele na URL mesmo que o socket tenha caido para
+        // 0.0.0.0, porque dentro de Docker o IP externo nao existe localmente
+        // e o IP detectado da interface (172.18.x.x) o cliente nunca alcanca.
+        String bind = config.getHostBind();
+        if (bind != null && !bind.isBlank()) {
+            String trimmed = bind.trim();
+            if (!trimmed.equals("0.0.0.0") && !trimmed.equals("127.0.0.1")
+                    && !trimmed.equalsIgnoreCase("localhost") && !trimmed.equals("*")) {
+                return "http://" + trimmed + ":" + port + path;
+            }
+        }
+
         String ip = plugin.getServer().getIp();
         if (ip == null || ip.isBlank() || ip.equals("0.0.0.0") || ip.equals("127.0.0.1") || ip.equals("*")) {
-            return null;
+            ip = firstNonLoopbackIpv4();
         }
+        if (ip == null) return null;
         return "http://" + ip + ":" + port + path;
+    }
+
+    private String firstNonLoopbackIpv4() {
+        try {
+            java.util.Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            if (interfaces == null) return null;
+            while (interfaces.hasMoreElements()) {
+                NetworkInterface nic = interfaces.nextElement();
+                if (!nic.isUp() || nic.isLoopback() || nic.isVirtual()) continue;
+                java.util.Enumeration<InetAddress> addresses = nic.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    InetAddress address = addresses.nextElement();
+                    if (address instanceof Inet4Address && !address.isLoopbackAddress()) {
+                        return address.getHostAddress();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     /* ========================================================
@@ -158,16 +197,30 @@ public class ResourcePackDelivery {
             );
             return true;
         } catch (Throwable throwable) {
-            // Servidor sem o scheduler por entidade: manda na thread principal.
-            Bukkit.getScheduler().runTask(plugin, () -> push(player, url, hash, required));
-            return true;
+            plugin.getLogger().warning("Nao foi possivel agendar o envio do pack para " + player.getName() + ": " + throwable.getMessage());
+            return false;
         }
     }
 
     private void push(Player player, String url, byte[] hash, boolean required) {
         if (!player.isOnline()) return;
         try {
-            player.setResourcePack(url, hash, required);
+            java.net.URI uri = java.net.URI.create(url);
+            String hashHex = hash == null ? "" : ResourcePackGenerator.toHex(hash);
+            String promptText = plugin.getConfigManager().getPackPrompt();
+            net.kyori.adventure.resource.ResourcePackInfo pack = net.kyori.adventure.resource.ResourcePackInfo
+                .resourcePackInfo()
+                .uri(uri)
+                .hash(hashHex)
+                .build();
+            net.kyori.adventure.resource.ResourcePackRequest request = net.kyori.adventure.resource.ResourcePackRequest
+                .resourcePackRequest()
+                .packs(pack)
+                .prompt(promptText == null || promptText.isBlank() ? null :
+                    net.kyori.adventure.text.Component.text(promptText))
+                .required(required)
+                .build();
+            player.sendResourcePacks(request);
         } catch (Throwable throwable) {
             plugin.getLogger().warning("Falha ao enviar o resource pack para " + player.getName() + ": " + throwable.getMessage());
         }

@@ -8,6 +8,7 @@ import dev.EfraGroup.saphira.gui.EmojiGUI;
 import dev.EfraGroup.saphira.gui.EmojiGUIListener;
 import dev.EfraGroup.saphira.listener.BookListener;
 import dev.EfraGroup.saphira.listener.ChatListener;
+import dev.EfraGroup.saphira.listener.LegacyChatListener;
 import dev.EfraGroup.saphira.listener.ResourcePackListener;
 import dev.EfraGroup.saphira.listener.SignListener;
 import dev.EfraGroup.saphira.resource.ResourcePackDelivery;
@@ -57,6 +58,7 @@ public class Saphira extends JavaPlugin {
         resourcePackDelivery.start();
 
         api = new SaphiraApi(this);
+        registerPlaceholders();
 
         registerCommand();
         registerListeners();
@@ -91,17 +93,34 @@ public class Saphira extends JavaPlugin {
 
     private void registerListeners() {
         PluginManager manager = getServer().getPluginManager();
-        manager.registerEvents(new ChatListener(this), this);
+        if (manager.getPlugin("nChat") != null) {
+            manager.registerEvents(new LegacyChatListener(this), this);
+            getLogger().info("nChat detectado: usando compatibilidade de chat legada.");
+        } else {
+            manager.registerEvents(new ChatListener(this), this);
+        }
         manager.registerEvents(new SignListener(this), this);
         manager.registerEvents(new BookListener(this), this);
         manager.registerEvents(new ResourcePackListener(this), this);
         manager.registerEvents(guiListener, this);
     }
 
+    /** Expansao interna %img_<id>%: registrada no enable e no reload. */
+    public void registerPlaceholders() {
+        if (getServer().getPluginManager().getPlugin("PlaceholderAPI") == null) return;
+        try {
+            new dev.EfraGroup.saphira.placeholder.SaphiraExpansion(this).register();
+            getLogger().info("Placeholders %img_<emoji>% registrados no PlaceholderAPI.");
+        } catch (Throwable throwable) {
+            getLogger().warning("PlaceholderAPI presente, mas nao deu para registrar %img_%: " + throwable.getMessage());
+        }
+    }
+
     /** Recarrega config e emojis e regenera/reescaneia o resource pack. */
     public void reload() {
         configManager.load();
         emojiRegistry.loadEmojis();
+        registerPlaceholders();
         if (configManager.isAutoGeneratePack()) {
             resourcePackGenerator.generate();
         }

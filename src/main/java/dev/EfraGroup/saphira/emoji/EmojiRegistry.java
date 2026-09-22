@@ -29,11 +29,11 @@ public class EmojiRegistry {
     /** id -> emoji, in file order. */
     private final Map<String, Emoji> emojis = new LinkedHashMap<>();
     /** normalized code -> emoji, so a chat message never scans the whole list. */
-    private final Map<String, Emoji> byCode = new HashMap<>();
+    private final Map<String, Emoji> byCode = new java.util.concurrent.ConcurrentHashMap<>();
     /** category -> emojis. */
     private final Map<String, List<Emoji>> categories = new LinkedHashMap<>();
     /** codepoint -> id, used to turn text back into codes. */
-    private final Map<Integer, String> byCodepoint = new HashMap<>();
+    private final Map<Integer, String> byCodepoint = new java.util.concurrent.ConcurrentHashMap<>();
 
     private final File emojiFile;
     private final File textureFolder;
@@ -169,7 +169,13 @@ public class EmojiRegistry {
     private void index(Emoji emoji) {
         emojis.put(emoji.getId(), emoji);
         if (emoji.getCodeKey() != null) {
-            byCode.put(emoji.getCodeKey(), emoji);
+            Emoji previous = byCode.putIfAbsent(emoji.getCodeKey(), emoji);
+            if (previous != null && !previous.getId().equals(emoji.getId())) {
+                plugin.getLogger().warning(
+                    "Codigo duplicado :" + emoji.getCodeKey() + ": '" + previous.getId() +
+                    "' venceu, '" + emoji.getId() + "' nao responde a esse codigo."
+                );
+            }
         }
         categories.computeIfAbsent(emoji.getCategory(), key -> new ArrayList<>()).add(emoji);
     }

@@ -177,15 +177,29 @@ public class ResourcePackGenerator {
 
     private void writePackMeta(int packFormat) {
         String supported = plugin.getConfigManager().getSupportedFormats();
+        int min = minOf(supported);
+        int max = maxOf(supported);
+        if (min > packFormat) min = packFormat;
+        if (max < packFormat) max = packFormat;
+        // Desde a 1.21.9 min_format/max_format sao obrigatorios. Os campos antigos
+        // (pack_format/supported_formats) continuam obrigatorios quando a faixa
+        // inclui versoes antigas (<65) e proibidos quando a faixa e so nova.
+        boolean supportsOld = min < 65;
+        boolean targetsNew = max >= 65;
         StringBuilder json = new StringBuilder();
-        // So pack_format + supported_formats: a partir do 1.21.9 o cliente usa
-        // min_format/max_format e nao aceita as duas formas juntas, entao a faixa
-        // classica (valida de 1.20.2 pra frente) e a opcao segura.
         json.append("{\n");
         json.append("  \"pack\": {\n");
-        json.append("    \"pack_format\": ").append(packFormat).append(",\n");
         json.append("    \"description\": \"").append(escapeJson(plugin.getConfigManager().getPackDescription())).append("\",\n");
-        json.append("    \"supported_formats\": ").append(formatRange(supported)).append("\n");
+        if (!targetsNew || supportsOld) {
+            json.append("    \"pack_format\": ").append(packFormat).append(",\n");
+            json.append("    \"supported_formats\": {\"min_inclusive\": ").append(min)
+                .append(", \"max_inclusive\": ").append(max).append("}")
+                .append(targetsNew ? ",\n" : "\n");
+        }
+        if (targetsNew) {
+            json.append("    \"min_format\": ").append(min).append(",\n");
+            json.append("    \"max_format\": ").append(max).append("\n");
+        }
         json.append("  }\n");
         json.append("}\n");
         writeFile(new File(packFolder, "pack.mcmeta"), json.toString());
@@ -213,7 +227,7 @@ public class ResourcePackGenerator {
 
             json.append("    {\n");
             json.append("      \"type\": \"bitmap\",\n");
-            json.append("      \"file\": \"saphira:emoji/").append(emoji.getId()).append("\",\n");
+            json.append("      \"file\": \"saphira:emoji/").append(emoji.getId()).append(".png\",\n");
             json.append("      \"ascent\": ").append(ascent).append(",\n");
             json.append("      \"height\": ").append(height).append(",\n");
             json.append("      \"chars\": [\"").append(jsonCharacter(emoji.getCodepoint())).append("\"]\n");
@@ -246,11 +260,14 @@ public class ResourcePackGenerator {
         collectFiles(packFolder, files);
         files.sort(Comparator.comparing(File::getAbsolutePath));
 
-        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(zipFile))) {
+        File tmp = new File(zipFile.getParentFile(), zipFile.getName() + ".tmp");
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(tmp))) {
             byte[] buffer = new byte[8192];
             for (File file : files) {
                 String name = packFolder.toPath().relativize(file.toPath()).toString().replace('\\', '/');
-                zip.putNextEntry(new ZipEntry(name));
+                ZipEntry entry = new ZipEntry(name);
+                entry.setTime(0L);
+                zip.putNextEntry(entry);
                 try (InputStream in = new FileInputStream(file)) {
                     int read;
                     while ((read = in.read(buffer)) > 0) {
@@ -261,6 +278,24 @@ public class ResourcePackGenerator {
             }
         } catch (IOException e) {
             plugin.getLogger().severe("Erro ao gerar o zip do resource pack: " + e.getMessage());
+            tmp.delete();
+            return null;
+        }
+
+        try {
+            java.nio.file.Files.move(tmp.toPath(), zipFile.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            try {
+                java.nio.file.Files.move(tmp.toPath(), zipFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException ex) {
+                plugin.getLogger().severe("Erro ao finalizar o zip do resource pack: " + ex.getMessage());
+                return null;
+            }
+        } catch (IOException e) {
+            plugin.getLogger().severe("Erro ao finalizar o zip do resource pack: " + e.getMessage());
             return null;
         }
 
@@ -282,6 +317,7 @@ public class ResourcePackGenerator {
     }
 
     public static String toHex(byte[] bytes) {
+        if (bytes == null) return "";
         StringBuilder hex = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) {
             hex.append(Character.forDigit((b >> 4) & 0xF, 16));

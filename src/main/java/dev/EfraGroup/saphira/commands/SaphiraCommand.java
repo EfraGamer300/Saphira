@@ -69,7 +69,7 @@ public class SaphiraCommand implements CommandExecutor, TabCompleter {
                     sender.sendMessage(ChatColor.RED + "Apenas jogadores!");
                     return true;
                 }
-                plugin.getGuiListener().openMain(player);
+                player.getScheduler().run(plugin, task -> plugin.getGuiListener().openMain(player), null);
                 return true;
 
             default:
@@ -103,25 +103,26 @@ public class SaphiraCommand implements CommandExecutor, TabCompleter {
 
     private boolean generatePack(CommandSender sender) {
         sender.sendMessage(ChatColor.YELLOW + "Gerando resource pack...");
-
-        ResourcePackGenerator generator = plugin.getResourcePackGenerator();
-        ResourcePackGenerator.ResourcePackResult result = generator.generate();
-        plugin.getResourcePackDelivery().refresh();
-
-        sender.sendMessage(ChatColor.GREEN + "✓ Resource pack gerado e distribuido.");
-        for (String line : plugin.getResourcePackDelivery().describe()) {
-            sender.sendMessage(ChatColor.GRAY + "  " + line);
-        }
-
-        if (result.hasMissingTextures()) {
-            sender.sendMessage(ChatColor.YELLOW + "⚠ Sem textura em plugins/Saphira/textures: " +
-                ChatColor.WHITE + String.join(", ", result.missingTextures()));
-            sender.sendMessage(ChatColor.GRAY + "  Esses emojis nao aparecem ate a PNG existir.");
-        }
-        if (!result.animatedEmojis().isEmpty()) {
-            sender.sendMessage(ChatColor.YELLOW + "⚠ Emojis animated nao animam em font bitmap do vanilla: " +
-                ChatColor.WHITE + String.join(", ", result.animatedEmojis()));
-        }
+        plugin.getServer().getAsyncScheduler().runNow(plugin, task -> {
+            ResourcePackGenerator generator = plugin.getResourcePackGenerator();
+            ResourcePackGenerator.ResourcePackResult result = generator.generate();
+            plugin.getServer().getGlobalRegionScheduler().execute(plugin, () -> {
+                plugin.getResourcePackDelivery().refresh();
+                sender.sendMessage(ChatColor.GREEN + "✓ Resource pack gerado e distribuido.");
+                for (String line : plugin.getResourcePackDelivery().describe()) {
+                    sender.sendMessage(ChatColor.GRAY + "  " + line);
+                }
+                if (result.hasMissingTextures()) {
+                    sender.sendMessage(ChatColor.YELLOW + "⚠ Sem textura em plugins/Saphira/textures: " +
+                        ChatColor.WHITE + String.join(", ", result.missingTextures()));
+                    sender.sendMessage(ChatColor.GRAY + "  Esses emojis nao aparecem ate a PNG existir.");
+                }
+                if (!result.animatedEmojis().isEmpty()) {
+                    sender.sendMessage(ChatColor.YELLOW + "⚠ Emojis animated nao animam em font bitmap do vanilla: " +
+                        ChatColor.WHITE + String.join(", ", result.animatedEmojis()));
+                }
+            });
+        });
         return true;
     }
 

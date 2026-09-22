@@ -7,6 +7,8 @@ public class ConfigManager {
 
     private final Saphira plugin;
     private FileConfiguration config;
+    private volatile boolean chatEnabled = true;
+    private volatile int maxEmojisPerMessage = 10;
 
     public ConfigManager(Saphira plugin) {
         this.plugin = plugin;
@@ -17,6 +19,8 @@ public class ConfigManager {
         plugin.saveDefaultConfig();
         plugin.reloadConfig();
         config = plugin.getConfig();
+        chatEnabled = config.getBoolean("emoji.chat-enabled", true);
+        maxEmojisPerMessage = config.getInt("emoji.max-per-message", 10);
     }
 
     private FileConfiguration config() {
@@ -54,6 +58,10 @@ public class ConfigManager {
 
     public boolean isPackRequired() {
         return config().getBoolean("resource-pack.required", false);
+    }
+
+    public String getPackPrompt() {
+        return config().getString("resource-pack.prompt", "Baixe o pack do servidor para ver os emojis!");
     }
 
     public boolean isSendPackOnJoin() {
@@ -110,7 +118,7 @@ public class ConfigManager {
      * ======================================================== */
 
     public boolean isChatEnabled() {
-        return config().getBoolean("emoji.chat-enabled", true);
+        return chatEnabled;
     }
 
     public boolean isSignsEnabled() {
@@ -123,6 +131,6 @@ public class ConfigManager {
 
     /** Maximo de emojis por mensagem (anti-spam); 0 ou menos desliga o limite. */
     public int getMaxEmojisPerMessage() {
-        return config().getInt("emoji.max-per-message", 10);
+        return maxEmojisPerMessage;
     }
 }

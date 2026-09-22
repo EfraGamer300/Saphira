@@ -25,7 +25,7 @@ public class ChatListener implements Listener {
         this.plugin = plugin;
     }
 
-    @EventHandler(priority = EventPriority.LOW, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
         if (!plugin.getConfigManager().isChatEnabled()) return;
 
@@ -37,17 +37,23 @@ public class ChatListener implements Listener {
             event.message(result.component());
         }
 
-        if (result.overLimit() > 0) {
-            player.sendMessage(
-                Component.text("Voce nao pode usar mais de " + limit + " emojis por mensagem.")
-                    .color(NamedTextColor.RED)
-            );
-        }
-        if (result.denied() > 0) {
-            player.sendMessage(
-                Component.text("Voce nao tem permissao para usar " + result.denied() + " emoji(s) dessa mensagem.")
-                    .color(NamedTextColor.RED)
-            );
+        if (result.overLimit() > 0 || result.denied() > 0) {
+            int over = result.overLimit();
+            int denied = result.denied();
+            player.getScheduler().run(plugin, task -> {
+                if (over > 0) {
+                    player.sendMessage(
+                        Component.text("Voce nao pode usar mais de " + limit + " emojis por mensagem.")
+                            .color(NamedTextColor.RED)
+                    );
+                }
+                if (denied > 0) {
+                    player.sendMessage(
+                        Component.text("Voce nao tem permissao para usar " + denied + " emoji(s) dessa mensagem.")
+                            .color(NamedTextColor.RED)
+                    );
+                }
+            }, null);
         }
     }
 }

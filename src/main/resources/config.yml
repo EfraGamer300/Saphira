@@ -31,6 +31,10 @@ resource-pack:
   # Obrigar o download (o jogador nao entra sem aceitar o pack)
   required: false
 
+  # Mensagem de aceite que o cliente mostra na primeira vez
+  # (se o jogador ja aceitou/recusou antes, o cliente nao pergunta de novo)
+  prompt: "Baixe o pack do servidor para ver os emojis!"
+
   # pack_format do pack.mcmeta. "auto" descobre pela versao do servidor
   # (1.21.8 = 64). O numero certo so evita o aviso de versao no cliente.
   pack-format: auto

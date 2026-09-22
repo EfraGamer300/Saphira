@@ -71,17 +71,36 @@ public class ResourcePackServer {
             return false;
         }
 
-        try {
-            server = HttpServer.create(
-                new InetSocketAddress(bind == null || bind.isBlank() ? "0.0.0.0" : bind, configuredPort),
-                0
-            );
-        } catch (IOException e) {
+        String configured = bind == null || bind.isBlank() ? "0.0.0.0" : bind.trim();
+        java.util.List<java.net.InetSocketAddress> candidates = new java.util.ArrayList<>();
+        candidates.add(new java.net.InetSocketAddress(configured, configuredPort));
+        candidates.add(new java.net.InetSocketAddress("0.0.0.0", configuredPort));
+        candidates.add(new java.net.InetSocketAddress(configuredPort));
+        candidates.add(new java.net.InetSocketAddress("127.0.0.1", configuredPort));
+
+        IOException lastError = null;
+        java.util.LinkedHashSet<String> tried = new java.util.LinkedHashSet<>();
+        for (java.net.InetSocketAddress address : candidates) {
+            String label = address.getAddress() == null ? "wildcard" : address.getAddress().getHostAddress();
+            if (!tried.add(label + ":" + configuredPort)) continue;
+            try {
+                server = HttpServer.create(address, 0);
+                lastError = null;
+                break;
+            } catch (IOException e) {
+                server = null;
+                lastError = e;
+            }
+        }
+
+        if (server == null) {
+            String reason = lastError == null ? "falha desconhecida" : lastError.getMessage();
             plugin.getLogger().warning(
-                "Nao foi possivel abrir a porta " + configuredPort + " para o resource pack (" +
-                e.getMessage() + "). Use resource-pack.distribution: external com uma URL propria."
+                "Nao foi possivel abrir a porta " + configuredPort + " (bind '" + configured +
+                "' tentado como " + String.join(", ", tried) + ": " + reason + "). " +
+                "Se a hospedagem nao permite abrir portas, use resource-pack.distribution: external " +
+                "com uma URL propria em vez do servidor embutido."
             );
-            server = null;
             return false;
         }
 
@@ -96,13 +115,15 @@ public class ResourcePackServer {
         server.start();
 
         this.port = server.getAddress().getPort();
-        plugin.getLogger().info("Resource pack servido em http://0.0.0.0:" + port + filePath);
+        java.net.InetAddress bound = server.getAddress().getAddress();
+        String host = bound == null || bound.isAnyLocalAddress() ? "0.0.0.0" : bound.getHostAddress();
+        plugin.getLogger().info("Resource pack servido em http://" + host + ":" + port + filePath);
         return true;
     }
 
     public void stop() {
         if (server != null) {
-            server.stop(0);
+            server.stop(1);
             server = null;
         }
         if (executor != null) {
@@ -126,8 +147,9 @@ public class ResourcePackServer {
 
             long length = packFile.length();
             exchange.getResponseHeaders().set("Content-Type", "application/zip");
-            exchange.getResponseHeaders().set("Content-Length", String.valueOf(length));
+            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"Saphira-ResourcePack.zip\"");
             exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            exchange.getResponseHeaders().set("Accept-Ranges", "none");
 
             if (method.equalsIgnoreCase("HEAD")) {
                 exchange.sendResponseHeaders(200, -1);

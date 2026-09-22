@@ -37,7 +37,7 @@ public class SignListener implements Listener {
             Component line = event.line(index);
             if (line == null) continue;
 
-            EmojiManager.ProcessResult result = plugin.getEmojiManager().process(player, line, 0);
+            EmojiManager.ProcessResult result = plugin.getEmojiManager().processForSign(player, line, 0);
             if (result.changed()) {
                 event.line(index, result.component());
             }

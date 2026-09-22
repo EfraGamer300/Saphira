@@ -6,6 +6,7 @@ folia-supported: true
 description: Sistema de emojis e stickers customizados
 author: EfraGroup
 website: https://github.com/EfraGamer300/Saphira
+softdepend: [PlaceholderAPI, nChat]
 
 commands:
   saphira:

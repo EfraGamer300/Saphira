@@ -2,13 +2,14 @@ package dev.EfraGroup.saphira.emoji;
 
 import dev.EfraGroup.saphira.Saphira;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.entity.Player;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -35,7 +36,7 @@ public class EmojiManager {
     }
 
     private final Saphira plugin;
-    private final Map<UUID, String> playerFavorites = new HashMap<>();
+    private final Map<UUID, String> playerFavorites = new ConcurrentHashMap<>();
 
     public EmojiManager(Saphira plugin) {
         this.plugin = plugin;
@@ -55,6 +56,8 @@ public class EmojiManager {
         if (message == null) return new ProcessResult(null, 0, 0, 0);
 
         EmojiRegistry registry = plugin.getEmojiRegistry();
+        boolean baseAllowed = player == null || canUseEmoji(player, null);
+        java.util.Set<String> allowedExtra = allowedExtraPermissions(player);
         AtomicInteger replaced = new AtomicInteger();
         AtomicInteger denied = new AtomicInteger();
         AtomicInteger overLimit = new AtomicInteger();
@@ -66,7 +69,7 @@ public class EmojiManager {
                 if (emoji == null) {
                     return original; // not an emoji: keep the text as it is
                 }
-                if (!canUseEmoji(player, emoji)) {
+                if (!canUseEmojiFast(baseAllowed, allowedExtra, emoji)) {
                     denied.incrementAndGet();
                     return original;
                 }
@@ -75,7 +78,45 @@ public class EmojiManager {
                     return original;
                 }
                 replaced.incrementAndGet();
-                return Component.text(emoji.getCharacter());
+                return Component.text(emoji.getCharacter()).color(NamedTextColor.WHITE);
+            })
+        );
+
+        return new ProcessResult(processed, replaced.get(), denied.get(), overLimit.get());
+    }
+
+    /**
+     * Troca para placas: igual ao {@link #process}, mas cor {@code NONE} em vez de
+     * branco. Bitmap colorido com cor fixa vira silhueta preta na placa porque a
+     * placa tinta o texto; sem cor o glifo usa as cores da propria textura.
+     */
+    public ProcessResult processForSign(Player player, Component message, int limit) {
+        if (message == null) return new ProcessResult(null, 0, 0, 0);
+
+        EmojiRegistry registry = plugin.getEmojiRegistry();
+        boolean baseAllowed = player == null || canUseEmoji(player, null);
+        java.util.Set<String> allowedExtra = allowedExtraPermissions(player);
+        AtomicInteger replaced = new AtomicInteger();
+        AtomicInteger denied = new AtomicInteger();
+        AtomicInteger overLimit = new AtomicInteger();
+
+        Component processed = message.replaceText(builder -> builder
+            .match(EmojiUtils.CODE_PATTERN)
+            .replacement((match, original) -> {
+                Emoji emoji = registry.getEmojiByCode(match.group(1));
+                if (emoji == null) {
+                    return original;
+                }
+                if (!canUseEmojiFast(baseAllowed, allowedExtra, emoji)) {
+                    denied.incrementAndGet();
+                    return original;
+                }
+                if (limit > 0 && replaced.get() >= limit) {
+                    overLimit.incrementAndGet();
+                    return original;
+                }
+                replaced.incrementAndGet();
+                return Component.text(emoji.getCharacter()).color(null);
             })
         );
 
@@ -104,10 +145,31 @@ public class EmojiManager {
      * ======================================================== */
 
     public boolean canUseEmoji(Player player, Emoji emoji) {
-        if (emoji == null) return false;
+        if (emoji == null) {
+            if (player == null) return true;
+            return player.hasPermission("saphira.use");
+        }
         if (player == null) return !emoji.hasPermission();
         if (!player.hasPermission("saphira.use")) return false;
         return !emoji.hasPermission() || player.hasPermission(emoji.getPermission());
+    }
+
+    private boolean canUseEmojiFast(boolean baseAllowed, java.util.Set<String> allowedExtra, Emoji emoji) {
+        if (emoji == null) return false;
+        if (!baseAllowed) return false;
+        if (!emoji.hasPermission()) return true;
+        return allowedExtra != null && allowedExtra.contains(emoji.getPermission());
+    }
+
+    private java.util.Set<String> allowedExtraPermissions(Player player) {
+        if (player == null) return null;
+        java.util.Set<String> allowed = new java.util.HashSet<>();
+        for (Emoji emoji : plugin.getEmojiRegistry().getEmojis()) {
+            if (emoji.hasPermission() && player.hasPermission(emoji.getPermission())) {
+                allowed.add(emoji.getPermission());
+            }
+        }
+        return allowed;
     }
 
     /** How many emojis of a text the player is allowed to use (used by the GUI). */
