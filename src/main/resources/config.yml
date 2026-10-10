@@ -28,6 +28,11 @@ resource-pack:
   # Enviar o pack para quem entra
   send-on-join: true
 
+  # Com o WolfPlugin instalado, o envio no join espera esse tempo (em ticks)
+  # para o handshake do WolfMOD completar: quem ja tem o pack atual em cache
+  # nao recebe o push (sem prompt, sem reload). 0 = envia na hora como antes.
+  mod-handshake-grace-ticks: 60
+
   # Obrigar o download (o jogador nao entra sem aceitar o pack)
   required: false
 

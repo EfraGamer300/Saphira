@@ -1,7 +1,17 @@
 # Build
 build/
+out/
+bin/
 *.class
+
+# Gradle
+.gradle/
+
+# Jars
+# Ignoramos jars de build, mas o wrapper do Gradle PRECISA ser versionado
+# (sem ele `./gradlew` nao funciona em um clone limpo)
 *.jar
+!gradle/wrapper/gradle-wrapper.jar
 
 # IDE
 .idea/

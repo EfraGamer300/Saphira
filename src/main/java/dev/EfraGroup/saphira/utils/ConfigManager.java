@@ -68,6 +68,11 @@ public class ConfigManager {
         return config().getBoolean("resource-pack.send-on-join", true);
     }
 
+    /** Ticks de espera do handshake do WolfMOD antes de enviar no join. */
+    public int getModHandshakeGraceTicks() {
+        return config().getInt("resource-pack.mod-handshake-grace-ticks", 60);
+    }
+
     public String getPackDescription() {
         return config().getString("resource-pack.description", "§b§lSaphira §7- Emojis");
     }

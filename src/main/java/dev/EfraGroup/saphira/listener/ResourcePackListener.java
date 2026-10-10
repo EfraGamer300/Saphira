@@ -1,7 +1,10 @@
 package dev.EfraGroup.saphira.listener;
 
 import dev.EfraGroup.saphira.Saphira;
+import dev.EfraGroup.saphira.integration.WolfBridge;
 import dev.EfraGroup.saphira.resource.ResourcePackDelivery;
+import dev.EfraGroup.saphira.resource.ResourcePackGenerator;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -27,9 +30,30 @@ public class ResourcePackListener implements Listener {
         ResourcePackDelivery delivery = plugin.getResourcePackDelivery();
         if (delivery == null) return;
 
-        // send() ja agenda na thread do jogador; um tick de folga nao e necessario
-        // porque o cliente so aceita o pack depois de entrar de fato.
-        delivery.send(event.getPlayer());
+        Player player = event.getPlayer();
+        if (!WolfBridge.isAvailable()) {
+            delivery.send(player);
+            return;
+        }
+
+        // Com o WolfPlugin instalado, espera o handshake do WolfMOD: quem ja
+        // tem o pack atual em cache nao recebe o push (sem prompt, sem reload).
+        int grace = plugin.getConfigManager().getModHandshakeGraceTicks();
+        if (grace <= 0) {
+            delivery.send(player);
+            return;
+        }
+        plugin.getServer().getGlobalRegionScheduler().runDelayed(plugin, task -> {
+            if (!player.isOnline()) return;
+            byte[] sha1 = delivery.getSha1();
+            String hex = sha1 == null ? null : ResourcePackGenerator.toHex(sha1);
+            if (hex != null && WolfBridge.isModPackCurrent(player, hex)) {
+                plugin.getLogger().info(
+                    player.getName() + " ja tem o pack atual via WolfMOD; envio pulado.");
+                return;
+            }
+            delivery.send(player);
+        }, grace);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

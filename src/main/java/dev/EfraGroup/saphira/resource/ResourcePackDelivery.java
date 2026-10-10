@@ -10,10 +10,12 @@ import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Faz o pack chegar no cliente: sobe o servidor HTTP embutido (ou usa a URL
@@ -29,6 +31,13 @@ import java.util.List;
  * </ul>
  */
 public class ResourcePackDelivery {
+
+    /**
+     * Id fixo do pack. O cliente usa esse id para saber que e o mesmo pack, e
+     * ele permite trocar ou remover o pack depois sem duplicar.
+     */
+    public static final UUID PACK_ID =
+            UUID.nameUUIDFromBytes("saphira:resource-pack".getBytes(StandardCharsets.UTF_8));
 
     private final Saphira plugin;
     private final ResourcePackGenerator generator;
@@ -126,6 +135,32 @@ public class ResourcePackDelivery {
                 plugin.getLogger().info("Resource pack reenviado para " + sent + " jogador(es).");
             });
         }
+    }
+
+    /**
+     * JSON servido em {@code /manifest.json} para o mod cliente verificar
+     * updates no launch. O SHA-1 funciona como versao: mudou o zip, muda o
+     * hash e o mod baixa de novo. Retorna {@code null} sem pack/URL.
+     */
+    public String manifestJson() {
+        String url = advertisedUrl;
+        byte[] hash = sha1;
+        if (url == null || url.isBlank() || hash == null) {
+            return null;
+        }
+        ResourcePackGenerator.ResourcePackResult result = generator.getLastResult();
+        File zip = result != null ? result.zipFile() : generator.getZipFile();
+        long size = zip != null && zip.isFile() ? zip.length() : -1;
+        int format = result != null ? result.packFormat() : generator.resolvePackFormat();
+        return "{\"packId\":\"" + PACK_ID + "\","
+                + "\"sha1\":\"" + ResourcePackGenerator.toHex(hash) + "\","
+                + "\"url\":\"" + escapeJson(url.trim()) + "\","
+                + "\"size\":" + size + ","
+                + "\"packFormat\":" + format + "}";
+    }
+
+    private static String escapeJson(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private String resolveInternalUrl(ConfigManager config) {

@@ -3,7 +3,8 @@ version: '${version}'
 main: dev.EfraGroup.saphira.Saphira
 api-version: '1.21'
 folia-supported: true
-description: Sistema de emojis e stickers customizados
+softdepend: [PlaceholderAPI]
+description: Addon de itens, blocos, texturas, emojis e crafting para Paper/Folia
 author: EfraGroup
 website: https://github.com/EfraGamer300/Saphira
 softdepend: [PlaceholderAPI, nChat]
@@ -19,8 +20,8 @@ permissions:
     description: Acesso completo ao Saphira
     default: op
   saphira.use:
-    description: Pode usar emojis
+    description: Pode usar emojis e itens customizados
     default: true
   saphira.give:
-    description: Pode dar itens de emoji
+    description: Pode dar itens e emojis com /saphira give
     default: op

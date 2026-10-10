@@ -14,15 +14,23 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * Servidor HTTP embutido (do proprio JDK, sem dependencia) que entrega o zip do
  * resource pack para os clientes Java.
  *
  * <p>Assim o pack nao precisa de hospedagem externa: o servidor aponta para
- * {@code http://<ip>:<porta>/saphira.zip}. Só o zip e servido, em
+ * {@code http://<ip>:<porta>/saphira.zip}. O zip e servido em
  * {@code GET/HEAD}; qualquer outro caminho responde 404. Se a porta estiver em uso
  * o servidor nao sobe e o aviso vai para o console (dá para usar o modo external).</p>
+ *
+ * <p>Tambem serve {@code GET /manifest.json} com versao (SHA-1), URL e tamanho
+ * do pack atual, para que o mod cliente (WolfMOD) verifique updates no launch
+ * e baixe o zip antes de entrar, sem passar pelo prompt do jogo. O conteudo
+ * do manifest vem de um {@link Supplier} configurado via
+ * {@link #setManifestSupplier(Supplier)} (normalmente
+ * {@code ResourcePackDelivery::manifestJson}).</p>
  */
 public class ResourcePackServer {
 
@@ -33,6 +41,7 @@ public class ResourcePackServer {
     private String filePath = "/saphira.zip";
     private final AtomicLong served = new AtomicLong();
     private final AtomicLong bytes = new AtomicLong();
+    private volatile Supplier<String> manifestSupplier;
 
     public ResourcePackServer(Saphira plugin) {
         this.plugin = plugin;
@@ -56,6 +65,11 @@ public class ResourcePackServer {
 
     public long getServedBytes() {
         return bytes.get();
+    }
+
+    /** JSON servido em {@code /manifest.json}; {@code null} = 503. */
+    public void setManifestSupplier(Supplier<String> manifestSupplier) {
+        this.manifestSupplier = manifestSupplier;
     }
 
     /**
@@ -111,6 +125,7 @@ public class ResourcePackServer {
         });
         server.setExecutor(executor);
         server.createContext(filePath, exchange -> handlePack(exchange, packFile));
+        server.createContext("/manifest.json", this::handleManifest);
         server.createContext("/", this::handleInfo);
         server.start();
 
@@ -173,7 +188,29 @@ public class ResourcePackServer {
 
     private void handleInfo(HttpExchange exchange) throws IOException {
         try (exchange) {
-            sendText(exchange, 200, "Saphira resource pack\narquivo: " + filePath + "\n");
+            sendText(exchange, 200, "Saphira resource pack\narquivo: " + filePath + "\nmanifest: /manifest.json\n");
+        }
+    }
+
+    private void handleManifest(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            if (!exchange.getRequestMethod().equalsIgnoreCase("GET")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            Supplier<String> supplier = manifestSupplier;
+            String json = supplier == null ? null : supplier.get();
+            if (json == null || json.isBlank()) {
+                sendText(exchange, 503, "manifest indisponivel");
+                return;
+            }
+            byte[] data = json.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+            exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+            exchange.sendResponseHeaders(200, data.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(data);
+            }
         }
     }
 
