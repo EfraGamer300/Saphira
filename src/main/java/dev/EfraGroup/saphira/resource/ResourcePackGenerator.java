@@ -100,7 +100,7 @@ public class ResourcePackGenerator {
      *
      * @return the build result; never {@code null}
      */
-    public ResourcePackResult generate() {
+    public synchronized ResourcePackResult generate() {
         deleteRecursively(packFolder);
         packFolder.mkdirs();
 
@@ -117,14 +117,14 @@ public class ResourcePackGenerator {
 
         for (Emoji emoji : emojis) {
             File source = plugin.getEmojiRegistry().textureFileOf(emoji);
-            if (source == null || !source.isFile()) {
+            if (source == null || !source.isFile() || plugin.getEmojiRegistry().problemOf(source) != null) {
                 missing.add(emoji.getId());
                 continue;
             }
             try {
                 Files.copy(
                     source.toPath(),
-                    new File(texturesFolder, emoji.getId() + ".png").toPath(),
+                    new File(texturesFolder, packName(emoji)).toPath(),
                     StandardCopyOption.REPLACE_EXISTING
                 );
                 withTexture.add(emoji);
@@ -227,7 +227,7 @@ public class ResourcePackGenerator {
 
             json.append("    {\n");
             json.append("      \"type\": \"bitmap\",\n");
-            json.append("      \"file\": \"saphira:emoji/").append(emoji.getId()).append(".png\",\n");
+            json.append("      \"file\": \"saphira:emoji/").append(packName(emoji)).append("\",\n");
             json.append("      \"ascent\": ").append(ascent).append(",\n");
             json.append("      \"height\": ").append(height).append(",\n");
             json.append("      \"chars\": [\"").append(jsonCharacter(emoji.getCodepoint())).append("\"]\n");
@@ -239,6 +239,11 @@ public class ResourcePackGenerator {
         json.append("  ]\n");
         json.append("}\n");
         writeFile(new File(packFolder, "assets/saphira/font/emojis.json"), json.toString());
+    }
+
+    /** O cliente so aceita [a-z0-9_.-] em caminhos do pack. */
+    private static String packName(Emoji emoji) {
+        return emoji.getId().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]", "_") + ".png";
     }
 
     private void writeMinecraftDefaultFont() {
