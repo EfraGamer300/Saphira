@@ -3,7 +3,6 @@ version: '${version}'
 main: dev.EfraGroup.saphira.Saphira
 api-version: '1.21'
 folia-supported: true
-softdepend: [PlaceholderAPI]
 description: Addon de itens, blocos, texturas, emojis e crafting para Paper/Folia
 author: EfraGroup
 website: https://github.com/EfraGamer300/Saphira
@@ -12,7 +11,7 @@ softdepend: [PlaceholderAPI, nChat]
 commands:
   saphira:
     description: Comandos do Saphira
-    usage: /saphira <list|info|search|categories|add|reload|pack|gui>
+    usage: /saphira <gui|list|info|search|categories|category|emoji|pack|reload>
     aliases: [sph, sap]
 
 permissions:

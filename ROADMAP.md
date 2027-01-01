@@ -608,11 +608,13 @@ blocks:
 - [ ] Emojis com **glow** (camada emissiva)
 - [ ] **Favoritos persistentes** por jogador (resolve D8) + GUI de favoritos
 - [ ] **Anti-spam** real: limite por mensagem, cooldown, filtro de flood
-- [ ] Categorias/subcategorias + emoji de busca por nome/código
-- [ ] Formatação de chat customizada e/ou integração com plugin de chat
+- [x] Categorias personalizadas persistentes (criar/excluir/mover) e busca avançada por nome/id/`code:`/categoria (`/saphira search`)
+- [x] Nomes personalizados por emoji (sem conflito com id/código/nome de outro emoji)
+- [x] Emojis no TAB (`tab.enabled`, cabeçalho/rodapé configuráveis, `:codigo:` e `%img_<emoji>%`, Folia-safe)
+- [x] Formatação de chat customizada e/ou integração com plugin de chat (nChat + PlaceholderAPI + `%img_%`)
 - [ ] Migração segura de PUA: se passar do plano 0xE000–0xF8FF, usar plano suplementar 15
-- [ ] `/saphira emoji add|remove|edit|import` — CRUD de emoji por comando
-- [ ] Import/export JSON de packs de emojis
+- [x] `/saphira emoji add|remove|name|category|uncategory` e `/saphira category create|delete|list` — CRUD de emoji por comando
+- [ ] `/saphira emoji edit` (tamanho/ascent/glow/permissão) e `/saphira emoji import`/export JSON de packs de emojis
 
 ### Aceite
 - [ ] `:checkered:` funciona no chat, placa, livro e bigorna

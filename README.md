@@ -104,7 +104,7 @@ cp build/libs/Saphira-*.jar plugins/
 **Primeiro inicio:**
 1. O plugin cria `plugins/Saphira/emojis.yml` e `plugins/Saphira/textures/`
 2. Coloque as PNGs em `plugins/Saphira/textures/<id>.png` (veja o LEIA-ME da pasta)
-3. Rode `/saphira pack`: cadastra as PNGs novas, monta o zip e envia (ou use `/saphira add <nome> <url> [categoria]`)
+3. Rode `/saphira pack`: cadastra as PNGs novas, monta o zip e envia (ou use `/saphira emoji add <nome> <url> [categoria] [nome personalizado]`)
 4. Confira o console: ele diz quantos emojis entraram, o `pack_format`, a URL e quem recusou o pack
 
 ---
@@ -135,14 +135,24 @@ emoji:
   books-enabled: true
   font-height: 9           # altura do glifo na linha
   font-ascent: 7
+
+tab:
+  enabled: false           # liga o cabeçalho/rodapé do TAB com emojis
+  update-interval-ticks: 20
+  header:
+    - "&b&lSaphira &7- Emojis"
+    - ":star: &fBem-vindo ao servidor! :fire:"
+  footer:
+    - "&7Digite :heart: no chat para usar emojis."
+    - "&7Exemplo de placeholder: %img_star%"
 ```
 
 Permissões (declaradas no `plugin.yml`):
 
 | Permissão | Padrão | Para que serve |
 |-----------|--------|----------------|
-| `saphira.use` | todos | Usar emojis no chat, placas, livros e no menu |
-| `saphira.admin` | op | `/saphira reload`, `/saphira pack` |
+| `saphira.use` | todos | Usar emojis no chat, placas, livros, TAB e no menu |
+| `saphira.admin` | op | `/saphira reload`, `/saphira pack`, adicionar/remover/renomear emojis e gerenciar categorias |
 | `saphira.give` | op | Reservada para o sistema de stickers (ainda não implementado) |
 
 ---
@@ -152,15 +162,50 @@ Permissões (declaradas no `plugin.yml`):
 | Comando | Descrição |
 |---------|-----------|
 | `/saphira gui` | Menu de emojis (categorias → emojis, com paginação) |
-| `/saphira list [categoria]` | Listar emojis (com o caractere e aviso de textura faltando) |
-| `/saphira info <emoji>` | Código, codepoint (`char`), textura, tamanho, permissão |
-| `/saphira categories` | Listar categorias |
-| `/saphira search <termo>` | Buscar emoji |
+| `/saphira list [categoria]` | Listar emojis (caractere, `:codigo:`, id, nome personalizado, categoria e aviso de textura faltando) |
+| `/saphira info <emoji>` | Código, nome personalizado, codepoint (`char`), categoria, textura, tamanho, permissão |
+| `/saphira categories` | Listar categorias (inclui categorias personalizadas vazias) |
+| `/saphira search <termos>` | Busca avançada: nome, id, `:codigo:`, nome personalizado e categoria (veja abaixo) |
+| `/saphira emoji add <nome> <url> [categoria] [nome personalizado]` | Baixa a imagem da URL (http/https), valida e grava a PNG em `textures/`, cadastra o emoji, gera o pack e atualiza TAB/placeholders (admin) |
+| `/saphira emoji remove <emoji>` | Remove pelo id, `:codigo:` ou nome personalizado; apaga a PNG quando nenhum outro emoji usa a mesma textura (admin) |
+| `/saphira emoji name <emoji> <nome\|->` | Define ou limpa (`-`) o nome personalizado (admin) |
+| `/saphira emoji category <emoji> <categoria>` | Move o emoji para uma categoria (cria a categoria se não existir) (admin) |
+| `/saphira emoji uncategory <emoji> [categoria]` | Remove o emoji da categoria (volta para `general`) (admin) |
+| `/saphira category create <nome>` | Cria uma categoria personalizada (admin) |
+| `/saphira category delete <nome>` | Exclui uma categoria; os emojis dela voltam para `general` (admin) |
 | `/saphira pack` | Gerar o pack, zipar e distribuir (admin) |
-| `/saphira reload` | Recarregar config/emojis, regenerar e reenviar o pack (admin) |
+| `/saphira reload` | Recarregar config/emojis/TAB, regenerar e reenviar o pack (admin) |
 | `/saphira give` | Reservado para stickers (admin) |
 
-Tab complete em todos os subcomandos, categorias e ids.
+Os nomes antigos `/saphira add ...` e `/saphira remove <emoji>` continuam funcionando como atalhos para `/saphira emoji add ...` e `/saphira emoji remove ...`, mas não aparecem mais na ajuda nem no tab complete. Também são aceitos `delete`/`del`/`remover`/`excluir` no lugar de `remove`.
+
+Tab complete em todos os subcomandos, categorias, ids e nomes personalizados.
+
+### Busca avançada
+
+`/saphira search <termos>` aceita vários termos (todos precisam bater) e filtros:
+
+| Filtro | Exemplo | O que faz |
+|--------|---------|-----------|
+| (livre) | `coracao` | Procura em id, `:codigo:`, nome personalizado e categoria (ignora acentos e maiúsculas) |
+| `id:` | `id:flag` | Filtra pelo id do emoji |
+| `code:` / `codigo:` | `code:heart` | Filtra pelo `:codigo:` |
+| `name:` / `nome:` | `nome:vermelho` | Filtra pelo nome personalizado |
+| `cat:` / `categoria:` / `@` | `cat:racing`, `@racing` | Filtra pela categoria |
+
+Os resultados são ordenados por relevância: correspondência exata, depois prefixo, depois início de palavra e por fim trecho (desempate alfabético pelo nome exibido/id).
+
+### Categorias e nomes personalizados
+
+- Categorias organizam os emojis no chat/TAB/menu; elas **não** alteram inventário, itens, blocos nem texturas de outras coisas.
+- Categorias personalizadas ficam salvas em `emojis.yml` (inclusive as vazias) e sobrevivem a reinícios. `general` sempre existe e não pode ser excluída; ao excluir uma categoria, os emojis dela voltam para `general` (a PNG continua onde estava).
+- O nome personalizado (`name` no `emojis.yml`) é opcional, pode ter espaços/acentos e não pode colidir com o id, `:codigo:` ou nome de outro emoji. Ele aparece no `/saphira list`, `/saphira info`, `/saphira search`, no menu e nos placeholders `%img_%`.
+- Adicionar um emoji que já existe no `emojis.yml` mas está sem textura apenas completa o cadastro (mantendo codepoint e código).
+- Ao remover, o registro sai do `emojis.yml`, o índice de busca/cache é atualizado na hora, a PNG é apagada **somente** se nenhum outro emoji apontar para o mesmo arquivo, e o pack é regenerado/reenviado.
+
+### TAB
+
+O TAB (`tab.enabled: false` por padrão para não sobrescrever o TAB de outros plugins) usa o mesmo registro/texturas dos emojis e funciona mesmo com `emoji.chat-enabled: false`. Cada linha do `header`/`footer` aceita `:codigo:`, `%img_<id|codigo|nome>%` (funciona com ou sem PlaceholderAPI), cores `&`/`§` e outros placeholders do PlaceholderAPI (`%player_name%` etc.). A atualização usa o scheduler do jogador (compatível com Folia) e só reenvia quando o texto renderizado muda.
 
 ---
 
@@ -211,10 +256,16 @@ Saphira/
 │   ├── Saphira.java                 # Classe principal (wiring)
 │   ├── api/SaphiraApi.java          # API publica
 │   ├── emoji/
-│   │   ├── Emoji.java               # Modelo (id, code, char, textura, permissao...)
-│   │   ├── EmojiRegistry.java       # emojis.yml, codepoints e indice por codigo
-│   │   ├── EmojiManager.java        # Traducao :code: -> caractere (Component e String)
-│   │   └── EmojiUtils.java          # Codec do codepoint PUA
+│   │   ├── Emoji.java               # Modelo (id, code, char, textura, categoria, nome...)
+│   │   ├── EmojiRegistry.java       # emojis.yml, categorias, codepoints, add/remove persistente
+│   │   ├── EmojiSearchIndex.java    # Indice imutavel: busca avancada, resolucao e conflitos
+│   │   ├── EmojiManager.java        # Traducao :code: -> caractere (chat, placas, livros, TAB)
+│   │   ├── TextureDownloader.java   # Download http/https seguro das PNGs
+│   │   ├── TextureFiles.java        # Validacao de PNG e normalizacao de ids
+│   │   └── EmojiUtils.java          # Codec do codepoint PUA e normalizacao de nomes
+│   ├── tab/TabEmojiManager.java     # Cabecalho/rodape do TAB com emojis (Folia-safe)
+│   ├── integration/                 # Pontes opcionais (PlaceholderAPI, nChat)
+│   ├── placeholder/SaphiraExpansion.java # %img_<emoji>%
 │   ├── resource/
 │   │   ├── ResourcePackGenerator.java  # pack.mcmeta, fonte, zip + SHA-1
 │   │   ├── ResourcePackServer.java     # Servidor HTTP embutido do zip
@@ -240,8 +291,9 @@ Saphira/
 Gerados em runtime (dentro de `plugins/Saphira/`):
 
 ```
-emojis.yml                    # definicao dos emojis (code, char, textura, categoria...)
+emojis.yml                    # emojis (code, char, texture, category, name...) + lista "categories"
 textures/<id>.png             # suas texturas (uma PNG por emoji)
+textures/<categoria>/<id>.png # alternativo: PNG em subpasta vira emoji daquela categoria no load
 resource-pack/                # pack montado (pode inspecionar/abrir no jogo)
 Saphira-ResourcePack.zip      # zip servido aos clientes
 ```
