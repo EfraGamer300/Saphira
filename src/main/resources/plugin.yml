@@ -12,7 +12,7 @@ softdepend: [PlaceholderAPI, nChat]
 commands:
   saphira:
     description: Comandos do Saphira
-    usage: /saphira <list|info|search|categories|reload|pack|gui>
+    usage: /saphira <list|info|search|categories|add|reload|pack|gui>
     aliases: [sph, sap]
 
 permissions:

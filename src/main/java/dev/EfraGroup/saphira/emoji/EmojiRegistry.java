@@ -39,6 +39,8 @@ public class EmojiRegistry {
     private final File textureFolder;
     private YamlConfiguration emojiConfig;
     private boolean dirty;
+    /** emojis.yml com erro: nada e gravado ate o admin corrigir. */
+    private boolean broken;
 
     public EmojiRegistry(Saphira plugin) {
         this.plugin = plugin;
@@ -59,12 +61,13 @@ public class EmojiRegistry {
      *  LOAD / SAVE
      * ======================================================== */
 
-    public void loadEmojis() {
+    public synchronized void loadEmojis() {
         emojis.clear();
         byCode.clear();
         categories.clear();
         byCodepoint.clear();
         dirty = false;
+        broken = false;
 
         if (!textureFolder.exists()) {
             textureFolder.mkdirs();
@@ -75,12 +78,19 @@ public class EmojiRegistry {
             createDefaultEmojis();
         }
 
-        emojiConfig = YamlConfiguration.loadConfiguration(emojiFile);
+        emojiConfig = new YamlConfiguration();
+        try {
+            emojiConfig.load(emojiFile);
+        } catch (IOException | org.bukkit.configuration.InvalidConfigurationException e) {
+            broken = true;
+            plugin.getLogger().severe("emojis.yml invalido, nada foi alterado: " + e.getMessage());
+            return;
+        }
         ConfigurationSection section = emojiConfig.getConfigurationSection("emojis");
 
         if (section == null) {
             plugin.getLogger().warning("Nenhuma secao 'emojis' encontrada em " + emojiFile.getName() + "!");
-            return;
+            section = emojiConfig.createSection("emojis");
         }
 
         // Two passes: read everything first, then hand out the codepoints in file
@@ -123,10 +133,13 @@ public class EmojiRegistry {
             saveEmojis();
         }
 
+        scanTextures();
+
         plugin.getLogger().info(emojis.size() + " emojis carregados de " + emojiFile.getName() + ".");
     }
 
-    public void saveEmojis() {
+    public synchronized void saveEmojis() {
+        if (broken) return;
         if (emojiConfig == null) {
             emojiConfig = new YamlConfiguration();
         }
@@ -163,6 +176,113 @@ public class EmojiRegistry {
     }
 
     /* ========================================================
+     *  CADASTRO AUTOMATICO
+     * ======================================================== */
+
+    /**
+     * Cadastra as PNGs soltas em {@code textures/} (categoria "general") e em
+     * {@code textures/<categoria>/}.
+     */
+    private void scanTextures() {
+        Set<File> used = new HashSet<>();
+        for (Emoji emoji : emojis.values()) {
+            used.add(textureFileOf(emoji));
+        }
+
+        File[] entries = textureFolder.listFiles();
+        if (entries == null) return;
+        Arrays.sort(entries);
+
+        int before = emojis.size();
+        boolean changed = false;
+        for (File entry : entries) {
+            if (entry.isDirectory()) {
+                File[] files = entry.listFiles(File::isFile);
+                if (files == null) continue;
+                Arrays.sort(files);
+                String category = TextureFiles.toId(entry.getName());
+                for (File file : files) {
+                    changed |= adopt(file, entry.getName() + "/" + file.getName(), category, used);
+                }
+            } else {
+                changed |= adopt(entry, entry.getName(), "general", used);
+            }
+        }
+        if (changed) {
+            saveEmojis();
+            plugin.getLogger().info("Cadastro automatico: " + (emojis.size() - before) + " emoji(s) novo(s).");
+        }
+    }
+
+    private boolean adopt(File file, String relative, String category, Set<File> used) {
+        if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".png") || used.contains(file)) return false;
+
+        String id = TextureFiles.toId(file.getName());
+        if (id.isEmpty()) {
+            plugin.getLogger().warning("Nome de textura sem letras ou numeros: " + relative);
+            return false;
+        }
+        String problem = problemOf(file);
+        if (problem != null) {
+            plugin.getLogger().warning("Textura ignorada (" + relative + "): " + problem);
+            return false;
+        }
+
+        Emoji existing = emojis.get(id);
+        if (existing == null) existing = byCode.get(id);
+        if (existing != null) {
+            if (hasTexture(existing)) {
+                plugin.getLogger().warning("Textura ignorada (" + relative + "): o nome '" + id + "' ja esta em uso.");
+                return false;
+            }
+            existing.setTexture(relative);
+        } else {
+            Emoji emoji = new Emoji(id, ":" + id + ":");
+            emoji.setTexture(relative);
+            emoji.setCategory(category);
+            emoji.setCodepoint(nextFreeCodepoint());
+            byCodepoint.put(emoji.getCodepoint(), id);
+            index(emoji);
+        }
+        used.add(file);
+        return true;
+    }
+
+    public String problemOf(File file) {
+        try {
+            if (file.length() > TextureFiles.MAX_BYTES) return "arquivo maior que 1 MB";
+            return TextureFiles.problem(java.nio.file.Files.readAllBytes(file.toPath()));
+        } catch (IOException e) {
+            return "nao foi possivel ler: " + e.getMessage();
+        }
+    }
+
+    /**
+     * Grava a PNG baixada e cadastra o emoji. {@code id} e {@code category} ja
+     * devem ter passado por {@link TextureFiles#toId}.
+     */
+    public synchronized void addTexture(String id, String category, byte[] data) throws IOException {
+        String problem = TextureFiles.problem(data);
+        if (problem != null) throw new IOException(problem);
+
+        loadEmojis();
+        if (broken) throw new IOException("o emojis.yml tem erro, corrija antes (veja o console)");
+        Emoji existing = emojis.get(id);
+        if (existing == null) existing = byCode.get(id);
+        if (existing != null && hasTexture(existing)) {
+            throw new IOException("ja existe um emoji com o nome '" + id + "'");
+        }
+
+        // Emoji ja cadastrado sem PNG: usa o arquivo que ele espera
+        File target = existing != null ? textureFileOf(existing)
+            : new File(textureFolder, (category.isEmpty() ? "" : category + "/") + id + ".png");
+        if (target.exists()) throw new IOException("o arquivo " + target.getName() + " ja existe");
+        target.getParentFile().mkdirs();
+        java.nio.file.Files.write(target.toPath(), data);
+        loadEmojis();
+    }
+
+    /* ========================================================
      *  REGISTRO
      * ======================================================== */
 
@@ -188,7 +308,7 @@ public class EmojiRegistry {
     }
 
     /** Registers an emoji at runtime (API); the codepoint is handed out and saved. */
-    public void register(Emoji emoji) {
+    public synchronized void register(Emoji emoji) {
         if (emoji == null || emoji.getId() == null) return;
 
         Emoji previous = emojis.get(emoji.getId());
@@ -207,7 +327,7 @@ public class EmojiRegistry {
     }
 
     /** Removes an emoji (API), freeing its codepoint. */
-    public boolean unregister(String id) {
+    public synchronized boolean unregister(String id) {
         Emoji removed = emojis.remove(id);
         if (removed == null) return false;
 
@@ -228,7 +348,7 @@ public class EmojiRegistry {
      *  CONSULTAS
      * ======================================================== */
 
-    public Emoji getEmoji(String id) {
+    public synchronized Emoji getEmoji(String id) {
         return emojis.get(id);
     }
 
@@ -243,7 +363,7 @@ public class EmojiRegistry {
         return id == null ? null : emojis.get(id);
     }
 
-    public List<Emoji> getEmojis() {
+    public synchronized List<Emoji> getEmojis() {
         return new ArrayList<>(emojis.values());
     }
 
@@ -293,6 +413,14 @@ public class EmojiRegistry {
             name = emoji.getId();
         }
         name = name.replace('\\', '/');
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".png")) {
+            name += ".png";
+        }
+        // Subpasta de categoria (um nivel so, sem "..")
+        if (name.matches("[^/]+/[^/]+") && !name.startsWith("..")) {
+            File nested = new File(textureFolder, name);
+            if (nested.isFile()) return nested;
+        }
         int slash = name.lastIndexOf('/');
         if (slash >= 0) name = name.substring(slash + 1);
         if (name.isBlank()) name = emoji.getId();
@@ -320,12 +448,14 @@ public class EmojiRegistry {
         File readme = new File(textureFolder, "LEIA-ME.txt");
         List<String> lines = List.of(
             "Coloque aqui as texturas dos emojis, uma PNG por emoji.",
+            "O nome do arquivo vira o codigo (foguete.png = :foguete:).",
+            "Uma subpasta vira a categoria (racing/turbo.png).",
             "",
             "Nome do arquivo: <id do emoji>.png  (ex: heart.png)",
             "Tamanho recomendado: quadrado (16x16, 32x32, 64x64...) com transparencia.",
             "",
             "O nome pode ser trocado no emojis.yml, no campo 'texture'.",
-            "Depois de adicionar/trocar uma textura rode /saphira pack."
+            "Depois rode /saphira pack (cadastra, monta e envia)."
         );
         try (java.io.Writer writer = new java.io.OutputStreamWriter(
             new java.io.FileOutputStream(readme), java.nio.charset.StandardCharsets.UTF_8
