@@ -96,6 +96,10 @@ public class EmojiGUI {
             List<Component> lore = new ArrayList<>();
             lore.add(Component.text("Codigo: ").color(NamedTextColor.GRAY)
                 .append(Component.text(emoji.getCode()).color(NamedTextColor.WHITE)));
+            if (emoji.hasCustomName()) {
+                lore.add(Component.text("ID: ").color(NamedTextColor.GRAY)
+                    .append(Component.text(emoji.getId()).color(NamedTextColor.WHITE)));
+            }
             lore.add(Component.text("Categoria: ").color(NamedTextColor.GRAY)
                 .append(Component.text(capitalize(emoji.getCategory())).color(NamedTextColor.WHITE)));
             lore.add(Component.empty());
@@ -114,7 +118,7 @@ public class EmojiGUI {
 
             Component name = Component.empty()
                 .append(Component.text(emoji.getCharacter() + " "))
-                .append(Component.text(emoji.getId()).color(usable ? NamedTextColor.WHITE : NamedTextColor.DARK_GRAY));
+                .append(Component.text(emoji.getDisplayName()).color(usable ? NamedTextColor.WHITE : NamedTextColor.DARK_GRAY));
 
             ItemStack item = item(materialForEmoji(emoji), name, lore, usable && emoji.isGlow());
             holder.setAction(slot, EmojiMenuHolder.emojiAction(emoji.getId()));
@@ -141,7 +145,7 @@ public class EmojiGUI {
             .append(Component.text(String.valueOf(emojiManager.countUsableEmojis(player))).color(NamedTextColor.GREEN)));
         lore.add(Component.text("Escreva ").color(NamedTextColor.GRAY)
             .append(Component.text(":codigo:").color(NamedTextColor.YELLOW))
-            .append(Component.text(" no chat, placa ou livro.").color(NamedTextColor.GRAY)));
+            .append(Component.text(" no chat, placa, livro ou TAB.").color(NamedTextColor.GRAY)));
 
         gui.setItem(4, item(
             Material.PLAYER_HEAD,

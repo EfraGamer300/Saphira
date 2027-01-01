@@ -6,46 +6,130 @@ import org.bukkit.configuration.file.YamlConfiguration;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.*;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.logging.Logger;
 
+/**
+ * Registro central dos emojis: carrega/salva o {@code emojis.yml}, guarda as
+ * texturas em {@code plugins/Saphira/textures/} e publica um snapshot imutavel
+ * para leituras sem lock (chat, TAB, GUI, comandos).
+ *
+ * <p>Arquivo ({@code emojis.yml}):</p>
+ * <pre>
+ * emojis:
+ *   heart:
+ *     code: :heart:
+ *     char: 57344
+ *     texture: heart.png
+ *     category: general
+ *     name: Coracao        # opcional (nome personalizado)
+ * categories:
+ *   - general
+ *   - racing
+ * </pre>
+ *
+ * <p>A lista {@code categories} guarda as categorias criadas (inclusive as
+ * vazias); categorias usadas por emojis tambem entram automaticamente.</p>
+ */
 public class EmojiRegistry {
+
+    private static final String GENERAL_CATEGORY = "general";
 
     /** Cabecalho do emojis.yml, escrito tanto na criacao quanto no save normal. */
     private static final List<String> HEADER = List.of(
         "Saphira - emojis",
         "",
-        "code:       :codigo: escrito no chat, placas e livros",
+        "code:       :codigo: escrito no chat, placas, livros e TAB",
         "char:       codepoint na Private Use Area; NAO mude, e o caractere que ja esta gravado no mundo",
         "texture:    arquivo dentro de plugins/Saphira/textures (.png)",
-        "size:       resolucao recomendada da PNG (informativo)",
+        "size:       resolucao da PNG (informativo)",
+        "category:   categoria do emoji (organiza a GUI e a busca)",
+        "name:       opcional, nome personalizado (exibicao e busca)",
         "height:     opcional, altura do glifo em pixels (default: emoji.font-height)",
         "ascent:     opcional, pixels acima da linha de base (default: emoji.font-ascent)",
         "glow:       brilho no menu",
         "animated:   marcado como animado (font bitmap do vanilla nao anima)",
-        "permission: permissao extra para usar este emoji"
+        "permission: permissao extra para usar este emoji",
+        "",
+        "categories: lista de categorias criadas pelos comandos (general e sempre padrao)"
     );
 
-    private final Saphira plugin;
-    /** id -> emoji, in file order. */
-    private final Map<String, Emoji> emojis = new LinkedHashMap<>();
-    /** normalized code -> emoji, so a chat message never scans the whole list. */
-    private final Map<String, Emoji> byCode = new java.util.concurrent.ConcurrentHashMap<>();
-    /** category -> emojis. */
-    private final Map<String, List<Emoji>> categories = new LinkedHashMap<>();
-    /** codepoint -> id, used to turn text back into codes. */
-    private final Map<Integer, String> byCodepoint = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Resultado de remover um emoji. */
+    public record RemoveResult(Emoji emoji, boolean textureDeleted, String textureNote) {
+    }
 
+    /** Resultado de excluir uma categoria. */
+    public record CategoryDeleteResult(String category, int movedEmojis) {
+    }
+
+    /** Resultado de mover um emoji para/de uma categoria. */
+    public record CategoryAssignResult(Emoji emoji, String category, boolean createdCategory, boolean changed) {
+    }
+
+    /** Snapshot imutavel publicado a cada alteracao. */
+    private record Snapshot(
+        List<Emoji> emojis,
+        Map<String, Emoji> byId,
+        Map<Integer, Emoji> byCodepoint,
+        Map<String, List<Emoji>> byCategory,
+        List<String> categories,
+        EmojiSearchIndex search
+    ) {
+        static Snapshot empty() {
+            return new Snapshot(
+                List.of(),
+                Collections.emptyMap(),
+                Collections.emptyMap(),
+                Collections.emptyMap(),
+                List.of(GENERAL_CATEGORY),
+                EmojiSearchIndex.empty()
+            );
+        }
+    }
+
+    private final Logger logger;
     private final File emojiFile;
     private final File textureFolder;
+
+    /** id -> emoji, em ordem de arquivo. Guardado por {@code this}. */
+    private final Map<String, Emoji> emojis = new LinkedHashMap<>();
+    /** Categorias definidas explicitamente (criadas ou usadas); guardado por {@code this}. */
+    private final Set<String> definedCategories = new LinkedHashSet<>();
+
+    private volatile Snapshot snapshot = Snapshot.empty();
+
     private YamlConfiguration emojiConfig;
     private boolean dirty;
     /** emojis.yml com erro: nada e gravado ate o admin corrigir. */
     private boolean broken;
 
     public EmojiRegistry(Saphira plugin) {
-        this.plugin = plugin;
-        this.emojiFile = new File(plugin.getDataFolder(), "emojis.yml");
-        this.textureFolder = new File(plugin.getDataFolder(), "textures");
+        this(plugin.getDataFolder(), plugin.getLogger());
+    }
+
+    /** Construtor sem Bukkit, usado pelos testes (data folder + logger). */
+    public EmojiRegistry(File dataFolder) {
+        this(dataFolder, Logger.getLogger("Saphira-Test"));
+    }
+
+    public EmojiRegistry(File dataFolder, Logger logger) {
+        this.logger = logger;
+        this.emojiFile = new File(dataFolder, "emojis.yml");
+        this.textureFolder = new File(dataFolder, "textures");
     }
 
     public File getEmojiFile() {
@@ -61,14 +145,12 @@ public class EmojiRegistry {
      *  LOAD / SAVE
      * ======================================================== */
 
+    /**
+     * Le (ou cria) o emojis.yml e as texturas. A troca do snapshot e atomica:
+     * quem esta lendo (chat/TAB) continua vendo o estado antigo ate o novo
+     * estar completo.
+     */
     public synchronized void loadEmojis() {
-        emojis.clear();
-        byCode.clear();
-        categories.clear();
-        byCodepoint.clear();
-        dirty = false;
-        broken = false;
-
         if (!textureFolder.exists()) {
             textureFolder.mkdirs();
             writeTextureReadme();
@@ -78,24 +160,26 @@ public class EmojiRegistry {
             createDefaultEmojis();
         }
 
-        emojiConfig = new YamlConfiguration();
+        YamlConfiguration loaded = new YamlConfiguration();
         try {
-            emojiConfig.load(emojiFile);
+            loaded.load(emojiFile);
         } catch (IOException | org.bukkit.configuration.InvalidConfigurationException e) {
             broken = true;
-            plugin.getLogger().severe("emojis.yml invalido, nada foi alterado: " + e.getMessage());
+            logger.severe("emojis.yml invalido, nada foi alterado: " + e.getMessage());
             return;
         }
-        ConfigurationSection section = emojiConfig.getConfigurationSection("emojis");
+        broken = false;
 
+        ConfigurationSection section = loaded.getConfigurationSection("emojis");
         if (section == null) {
-            plugin.getLogger().warning("Nenhuma secao 'emojis' encontrada em " + emojiFile.getName() + "!");
-            section = emojiConfig.createSection("emojis");
+            logger.warning("Nenhuma secao 'emojis' encontrada em " + emojiFile.getName() + "!");
+            section = loaded.createSection("emojis");
         }
 
-        // Two passes: read everything first, then hand out the codepoints in file
-        // order, so an emoji that already has a 'char' always keeps it.
-        List<Emoji> loaded = new ArrayList<>();
+        Map<String, Emoji> loadedEmojis = new LinkedHashMap<>();
+        Set<Integer> usedCodepoints = new HashSet<>();
+        boolean needsSave = false;
+
         for (String id : section.getKeys(false)) {
             ConfigurationSection emojiSection = section.getConfigurationSection(id);
             if (emojiSection == null) continue;
@@ -103,7 +187,12 @@ public class EmojiRegistry {
             Emoji emoji = new Emoji(id, emojiSection.getString("code", id));
             emoji.setTexture(emojiSection.getString("texture", ""));
             emoji.setSize(emojiSection.getInt("size", 16));
-            emoji.setCategory(emojiSection.getString("category", "general"));
+            String rawCategory = emojiSection.getString("category", GENERAL_CATEGORY);
+            emoji.setCategory(rawCategory);
+            if (!emoji.getCategory().equals(rawCategory)) needsSave = true;
+            String rawName = emojiSection.getString("name", "");
+            emoji.setCustomName(rawName);
+            if ((rawName != null && !rawName.isBlank()) && !emoji.hasCustomName()) needsSave = true;
             emoji.setAnimated(emojiSection.getBoolean("animated", false));
             emoji.setGlow(emojiSection.getBoolean("glow", false));
             emoji.setPermission(emojiSection.getString("permission", ""));
@@ -111,31 +200,51 @@ public class EmojiRegistry {
             if (emojiSection.isInt("ascent")) emoji.setAscent(emojiSection.getInt("ascent"));
 
             int stored = emojiSection.getInt("char", -1);
-            if (EmojiUtils.isValidCodepoint(stored) && !byCodepoint.containsKey(stored)) {
+            if (EmojiUtils.isValidCodepoint(stored) && usedCodepoints.add(stored)) {
                 emoji.setCodepoint(stored);
-                byCodepoint.put(stored, id);
+            } else if (EmojiUtils.isValidCodepoint(stored)) {
+                logger.warning("Codepoint duplicado em '" + id + "' (U+" + String.format("%04X", stored) + "); um novo sera atribuido.");
+                needsSave = true;
             }
-            loaded.add(emoji);
+            loadedEmojis.put(id, emoji);
         }
 
-        for (Emoji emoji : loaded) {
-            if (!emoji.hasCodepoint()) {
-                emoji.setCodepoint(nextFreeCodepoint());
-                byCodepoint.put(emoji.getCodepoint(), emoji.getId());
-                dirty = true; // novo caractere: precisa ir para o arquivo
+        // Segundo passo: quem ainda nao tem 'char' recebe o primeiro PUA livre.
+        for (Emoji emoji : loadedEmojis.values()) {
+            if (emoji.hasCodepoint()) continue;
+            Integer free = freeCodepoint(usedCodepoints);
+            if (free == null) {
+                logger.severe("Limite de emojis PUA atingido; '" + emoji.getId() + "' ficou sem caractere.");
+                continue;
             }
-            index(emoji);
+            emoji.setCodepoint(free);
+            usedCodepoints.add(free);
+            needsSave = true;
         }
 
-        // The codepoint must survive a restart: it is the character printed in every
-        // message, sign and book already written in the world.
-        if (dirty) {
+        Set<String> loadedCategories = new LinkedHashSet<>();
+        for (String raw : loaded.getStringList("categories")) {
+            String category = EmojiUtils.normalizeCategory(raw);
+            if (!category.isEmpty()) loadedCategories.add(category);
+        }
+
+        // Publica o estado carregado e completa com as texturas soltas da pasta.
+        emojis.clear();
+        emojis.putAll(loadedEmojis);
+        definedCategories.clear();
+        definedCategories.addAll(loadedCategories);
+        emojiConfig = loaded;
+        dirty = false;
+
+        boolean scanned = scanTextures();
+        rebuildSnapshot();
+
+        if (needsSave || scanned) {
+            dirty = true;
             saveEmojis();
         }
 
-        scanTextures();
-
-        plugin.getLogger().info(emojis.size() + " emojis carregados de " + emojiFile.getName() + ".");
+        logger.info(emojis.size() + " emojis carregados de " + emojiFile.getName() + ".");
     }
 
     public synchronized void saveEmojis() {
@@ -156,6 +265,7 @@ public class EmojiRegistry {
             emojiSection.set("texture", emoji.getTexture());
             emojiSection.set("size", emoji.getSize());
             emojiSection.set("category", emoji.getCategory());
+            if (emoji.hasCustomName()) emojiSection.set("name", emoji.getCustomName());
             if (emoji.isAnimated()) emojiSection.set("animated", true);
             if (emoji.isGlow()) emojiSection.set("glow", true);
             if (emoji.hasPermission()) emojiSection.set("permission", emoji.getPermission());
@@ -163,11 +273,23 @@ public class EmojiRegistry {
             if (emoji.getAscent() != null) emojiSection.set("ascent", emoji.getAscent());
         }
 
+        emojiConfig.set("categories", new ArrayList<>(allCategories()));
+
+        File parent = emojiFile.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(parent, emojiFile.getName() + ".tmp");
         try {
-            emojiConfig.save(emojiFile);
+            emojiConfig.save(tmp);
+            try {
+                Files.move(tmp.toPath(), emojiFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp.toPath(), emojiFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
             dirty = false;
         } catch (IOException e) {
-            plugin.getLogger().severe("Erro ao salvar " + emojiFile.getName() + ": " + e.getMessage());
+            logger.severe("Erro ao salvar " + emojiFile.getName() + ": " + e.getMessage());
+            dirty = true;
         }
     }
 
@@ -182,16 +304,24 @@ public class EmojiRegistry {
     /**
      * Cadastra as PNGs soltas em {@code textures/} (categoria "general") e em
      * {@code textures/<categoria>/}.
+     *
+     * @return true se algum emoji foi criado/atualizado
      */
-    private void scanTextures() {
-        Set<File> used = new HashSet<>();
-        for (Emoji emoji : emojis.values()) {
-            used.add(textureFileOf(emoji));
-        }
-
+    private boolean scanTextures() {
         File[] entries = textureFolder.listFiles();
-        if (entries == null) return;
+        if (entries == null) return false;
         Arrays.sort(entries);
+
+        Set<File> used = new HashSet<>();
+        Set<Integer> takenCodepoints = new HashSet<>();
+        Map<String, Emoji> byCode = new HashMap<>();
+        for (Emoji emoji : emojis.values()) {
+            File file = textureFileOf(emoji);
+            if (file != null) used.add(file.getAbsoluteFile());
+            if (emoji.hasCodepoint()) takenCodepoints.add(emoji.getCodepoint());
+            String codeKey = EmojiUtils.normalizeName(EmojiUtils.normalizeCode(emoji.getCode()));
+            if (codeKey != null) byCode.putIfAbsent(codeKey, emoji);
+        }
 
         int before = emojis.size();
         boolean changed = false;
@@ -200,200 +330,496 @@ public class EmojiRegistry {
                 File[] files = entry.listFiles(File::isFile);
                 if (files == null) continue;
                 Arrays.sort(files);
-                String category = TextureFiles.toId(entry.getName());
+                String category = EmojiUtils.normalizeCategory(entry.getName());
+                if (category.isEmpty()) category = GENERAL_CATEGORY;
                 for (File file : files) {
-                    changed |= adopt(file, entry.getName() + "/" + file.getName(), category, used);
+                    changed |= adopt(file, entry.getName() + "/" + file.getName(), category, used, byCode, takenCodepoints);
                 }
             } else {
-                changed |= adopt(entry, entry.getName(), "general", used);
+                changed |= adopt(entry, entry.getName(), GENERAL_CATEGORY, used, byCode, takenCodepoints);
             }
         }
         if (changed) {
-            saveEmojis();
-            plugin.getLogger().info("Cadastro automatico: " + (emojis.size() - before) + " emoji(s) novo(s).");
+            logger.info("Cadastro automatico: " + (emojis.size() - before) + " emoji(s) novo(s).");
         }
+        return changed;
     }
 
-    private boolean adopt(File file, String relative, String category, Set<File> used) {
-        if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".png") || used.contains(file)) return false;
+    private boolean adopt(File file, String relative, String category, Set<File> used,
+                          Map<String, Emoji> byCode, Set<Integer> takenCodepoints) {
+        File absolute = file.getAbsoluteFile();
+        if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".png") || used.contains(absolute)) return false;
 
         String id = TextureFiles.toId(file.getName());
         if (id.isEmpty()) {
-            plugin.getLogger().warning("Nome de textura sem letras ou numeros: " + relative);
+            logger.warning("Nome de textura sem letras ou numeros: " + relative);
             return false;
         }
         String problem = problemOf(file);
         if (problem != null) {
-            plugin.getLogger().warning("Textura ignorada (" + relative + "): " + problem);
+            logger.warning("Textura ignorada (" + relative + "): " + problem);
             return false;
         }
 
         Emoji existing = emojis.get(id);
-        if (existing == null) existing = byCode.get(id);
+        if (existing == null) {
+            String codeKey = EmojiUtils.normalizeName(EmojiUtils.normalizeCode(id));
+            if (codeKey != null) existing = byCode.get(codeKey);
+        }
         if (existing != null) {
             if (hasTexture(existing)) {
-                plugin.getLogger().warning("Textura ignorada (" + relative + "): o nome '" + id + "' ja esta em uso.");
+                logger.warning("Textura ignorada (" + relative + "): o nome '" + id + "' ja esta em uso.");
                 return false;
             }
             existing.setTexture(relative);
-        } else {
-            Emoji emoji = new Emoji(id, ":" + id + ":");
-            emoji.setTexture(relative);
-            emoji.setCategory(category);
-            emoji.setCodepoint(nextFreeCodepoint());
-            byCodepoint.put(emoji.getCodepoint(), id);
-            index(emoji);
+            used.add(absolute);
+            return true;
         }
-        used.add(file);
+
+        Integer free = freeCodepoint(takenCodepoints);
+        if (free == null) {
+            logger.severe("Limite de emojis PUA atingido; textura ignorada: " + relative);
+            return false;
+        }
+        Emoji emoji = new Emoji(id, ":" + id + ":");
+        emoji.setTexture(relative);
+        emoji.setCategory(category);
+        emoji.setCodepoint(free);
+        takenCodepoints.add(free);
+        emojis.put(id, emoji);
+        String codeKey = EmojiUtils.normalizeName(EmojiUtils.normalizeCode(emoji.getCode()));
+        if (codeKey != null) byCode.putIfAbsent(codeKey, emoji);
+        used.add(absolute);
         return true;
     }
 
     public String problemOf(File file) {
         try {
             if (file.length() > TextureFiles.MAX_BYTES) return "arquivo maior que 1 MB";
-            return TextureFiles.problem(java.nio.file.Files.readAllBytes(file.toPath()));
+            return TextureFiles.problem(Files.readAllBytes(file.toPath()));
         } catch (IOException e) {
             return "nao foi possivel ler: " + e.getMessage();
         }
     }
 
+    /* ========================================================
+     *  ADICIONAR / REMOVER
+     * ======================================================== */
+
     /**
-     * Grava a PNG baixada e cadastra o emoji. {@code id} e {@code category} ja
-     * devem ter passado por {@link TextureFiles#toId}.
+     * Compatibilidade com a assinatura antiga: adiciona a textura sem nome
+     * personalizado.
      */
     public synchronized void addTexture(String id, String category, byte[] data) throws IOException {
+        addEmoji(id, category == null || category.isBlank() ? null : category, null, data);
+    }
+
+    private record PreparedAdd(String id, String category, String customName, Emoji existing) {
+    }
+
+    /**
+     * Checa tudo que da para checar sem baixar a imagem (id, categoria, nome
+     * personalizado, duplicatas e conflitos de identificador).
+     *
+     * @return descricao do problema, ou {@code null} quando o cadastro e valido
+     */
+    public synchronized String describeAddProblem(String rawId, String rawCategory, String rawCustomName) {
+        try {
+            prepareAdd(rawId, rawCategory, rawCustomName);
+            return null;
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    private PreparedAdd prepareAdd(String rawId, String rawCategory, String rawCustomName) {
+        if (broken) {
+            throw new IllegalArgumentException("o emojis.yml esta com erro; corrija antes (veja o console)");
+        }
+        String id = TextureFiles.toId(rawId);
+        if (id.isEmpty()) {
+            throw new IllegalArgumentException("Nome invalido: use letras ou numeros.");
+        }
+
+        String category = null;
+        if (rawCategory != null && !rawCategory.isBlank()) {
+            category = EmojiUtils.normalizeCategory(rawCategory);
+            if (category.isEmpty()) {
+                throw new IllegalArgumentException("Categoria invalida: " + rawCategory + " (use letras ou numeros).");
+            }
+        }
+
+        String customName = null;
+        if (rawCustomName != null && !rawCustomName.isBlank()) {
+            customName = EmojiUtils.cleanCustomName(rawCustomName);
+            if (customName == null) {
+                throw new IllegalArgumentException("Nome personalizado invalido.");
+            }
+        }
+
+        Emoji existing = emojis.get(id);
+        if (existing != null && hasTexture(existing)) {
+            throw new IllegalArgumentException("Ja existe um emoji com o identificador '" + id + "'.");
+        }
+
+        String code = existing != null ? existing.getCode() : ":" + id + ":";
+        String conflict = snapshot.search().findConflict(id, code, customName,
+            existing != null ? existing.getId() : null);
+        if (conflict != null) {
+            throw new IllegalArgumentException(conflict);
+        }
+
+        if (existing == null) {
+            String folder = category == null || category.equals(GENERAL_CATEGORY) ? "" : category + "/";
+            File target = new File(textureFolder, folder + id + ".png");
+            if (target.exists()) {
+                throw new IllegalArgumentException("O arquivo textures/" + folder + id + ".png ja existe.");
+            }
+        }
+        return new PreparedAdd(id, category, customName, existing);
+    }
+
+    /**
+     * Valida a imagem, grava a PNG em {@code textures/} e cadastra o emoji.
+     * Se ja existir um emoji com o id mas sem textura, completa o cadastro em
+     * vez de duplicar.
+     *
+     * @param rawId       nome/id informado (normalizado com {@link TextureFiles#toId})
+     * @param rawCategory categoria; {@code null}/vazio usa "general" (novo) ou mantem a atual
+     * @param rawCustomName nome personalizado opcional
+     * @param data        bytes da PNG
+     * @return o emoji cadastrado/atualizado
+     * @throws IOException              arquivo invalido ou falha de escrita
+     * @throws IllegalArgumentException id/categoria/nome invalidos, duplicata ou conflito
+     */
+    public synchronized Emoji addEmoji(String rawId, String rawCategory, String rawCustomName, byte[] data) throws IOException {
         String problem = TextureFiles.problem(data);
         if (problem != null) throw new IOException(problem);
 
-        loadEmojis();
-        if (broken) throw new IOException("o emojis.yml tem erro, corrija antes (veja o console)");
-        Emoji existing = emojis.get(id);
-        if (existing == null) existing = byCode.get(id);
-        if (existing != null && hasTexture(existing)) {
-            throw new IOException("ja existe um emoji com o nome '" + id + "'");
+        PreparedAdd prepared = prepareAdd(rawId, rawCategory, rawCustomName);
+        String id = prepared.id();
+        String category = prepared.category();
+        String customName = prepared.customName();
+        Emoji existing = prepared.existing();
+
+        File target;
+        String relative;
+        if (existing != null) {
+            target = textureFileOf(existing);
+            if (target == null) throw new IOException("nao foi possivel resolver o caminho da textura");
+            relative = textureFolder.toPath().relativize(target.toPath()).toString().replace('\\', '/');
+        } else {
+            String folder = category == null || category.equals(GENERAL_CATEGORY) ? "" : category + "/";
+            relative = folder + id + ".png";
+            target = new File(textureFolder, relative);
         }
 
-        // Emoji ja cadastrado sem PNG: usa o arquivo que ele espera
-        File target = existing != null ? textureFileOf(existing)
-            : new File(textureFolder, (category.isEmpty() ? "" : category + "/") + id + ".png");
-        if (target.exists()) throw new IOException("o arquivo " + target.getName() + " ja existe");
-        target.getParentFile().mkdirs();
-        java.nio.file.Files.write(target.toPath(), data);
-        loadEmojis();
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        try {
+            Files.write(target.toPath(), data);
+        } catch (IOException e) {
+            throw new IOException("nao foi possivel gravar a textura: " + e.getMessage(), e);
+        }
+
+        int[] size = TextureFiles.pngSize(data);
+        int pixelSize = size == null ? 16 : Math.max(size[0], size[1]);
+
+        Emoji emoji;
+        if (existing != null) {
+            emoji = existing;
+            emoji.setTexture(relative);
+            emoji.setSize(pixelSize);
+            if (category != null) emoji.setCategory(category);
+            if (customName != null) emoji.setCustomName(customName);
+        } else {
+            emoji = new Emoji(id, ":" + id + ":");
+            emoji.setTexture(relative);
+            emoji.setSize(pixelSize);
+            emoji.setCategory(category == null ? GENERAL_CATEGORY : category);
+            emoji.setCustomName(customName);
+            Integer free = freeCodepoint(usedCodepoints());
+            if (free == null) {
+                target.delete();
+                throw new IOException("limite de emojis PUA atingido");
+            }
+            emoji.setCodepoint(free);
+            emojis.put(id, emoji);
+        }
+        if (category != null) definedCategories.add(category);
+
+        dirty = true;
+        saveEmojis();
+        rebuildSnapshot();
+        return emoji;
+    }
+
+    /**
+     * Remove o emoji (por id, codigo ou nome personalizado), apaga a textura
+     * quando nenhum outro emoji usa o mesmo arquivo e atualiza o snapshot.
+     *
+     * @return resultado da remocao, ou {@code null} quando nao encontrado
+     */
+    public synchronized RemoveResult removeEmoji(String identifier) {
+        requireWritable();
+        Emoji emoji = snapshot.search().resolve(identifier);
+        if (emoji == null) return null;
+
+        File textureFile = textureFileOf(emoji);
+        emojis.remove(emoji.getId());
+
+        boolean deleted = false;
+        String note;
+        if (textureFile == null) {
+            note = "sem textura";
+        } else if (!textureFile.isFile()) {
+            note = "a textura nao existia no disco";
+        } else {
+            boolean usedByOther = false;
+            for (Emoji other : emojis.values()) {
+                File otherFile = textureFileOf(other);
+                if (otherFile != null && sameFile(otherFile, textureFile)) {
+                    usedByOther = true;
+                    break;
+                }
+            }
+            if (usedByOther) {
+                note = "textura mantida: usada por outro emoji";
+            } else if (!isInsideTextures(textureFile)) {
+                note = "textura mantida: fora da pasta textures";
+            } else {
+                try {
+                    deleted = Files.deleteIfExists(textureFile.toPath());
+                    cleanupEmptyFolders(textureFile.getParentFile());
+                    note = deleted ? "textura removida" : "a textura nao existia no disco";
+                } catch (IOException e) {
+                    note = "nao foi possivel apagar a textura: " + e.getMessage();
+                    logger.warning("Falha ao apagar textura de '" + emoji.getId() + "': " + e.getMessage());
+                }
+            }
+        }
+
+        dirty = true;
+        saveEmojis();
+        rebuildSnapshot();
+        return new RemoveResult(emoji, deleted, note);
+    }
+
+    /** Registra um emoji em runtime (API); o codepoint e distribuido e salvo. */
+    public synchronized void register(Emoji emoji) {
+        if (emoji == null || emoji.getId() == null) return;
+        requireWritable();
+
+        Emoji previous = emojis.remove(emoji.getId());
+        if (!emoji.hasCodepoint()) {
+            Integer free = freeCodepoint(usedCodepoints());
+            if (free != null) emoji.setCodepoint(free);
+        } else {
+            Emoji owner = snapshot.byCodepoint().get(emoji.getCodepoint());
+            if (owner != null && !owner.getId().equals(emoji.getId())) {
+                Integer free = freeCodepoint(usedCodepoints());
+                if (free != null) emoji.setCodepoint(free);
+            }
+        }
+        emojis.put(emoji.getId(), emoji);
+        if (previous != null) {
+            logger.info("Emoji '" + emoji.getId() + "' substituido via API.");
+        }
+        dirty = true;
+        saveEmojis();
+        rebuildSnapshot();
+    }
+
+    /**
+     * Remove um emoji via API (sem apagar a textura), liberando o codepoint.
+     * Use {@link #removeEmoji(String)} para o gerenciamento completo.
+     */
+    public synchronized boolean unregister(String id) {
+        if (broken) return false;
+        Emoji removed = emojis.remove(id);
+        if (removed == null) return false;
+        dirty = true;
+        saveEmojis();
+        rebuildSnapshot();
+        return true;
     }
 
     /* ========================================================
-     *  REGISTRO
+     *  CATEGORIAS
      * ======================================================== */
 
-    private void index(Emoji emoji) {
-        emojis.put(emoji.getId(), emoji);
-        if (emoji.getCodeKey() != null) {
-            Emoji previous = byCode.putIfAbsent(emoji.getCodeKey(), emoji);
-            if (previous != null && !previous.getId().equals(emoji.getId())) {
-                plugin.getLogger().warning(
-                    "Codigo duplicado :" + emoji.getCodeKey() + ": '" + previous.getId() +
-                    "' venceu, '" + emoji.getId() + "' nao responde a esse codigo."
+    /** Cria uma categoria (persistida mesmo vazia). */
+    public synchronized String createCategory(String rawName) {
+        requireWritable();
+        String name = EmojiUtils.normalizeCategory(rawName);
+        if (name.isEmpty()) {
+            throw new IllegalArgumentException("Nome de categoria invalido: use letras ou numeros.");
+        }
+        if (allCategories().contains(name)) {
+            throw new IllegalArgumentException("A categoria '" + name + "' ja existe.");
+        }
+        definedCategories.add(name);
+        dirty = true;
+        saveEmojis();
+        rebuildSnapshot();
+        return name;
+    }
+
+    /** Exclui uma categoria; os emojis dela vao para "general". */
+    public synchronized CategoryDeleteResult deleteCategory(String rawName) {
+        requireWritable();
+        String name = EmojiUtils.normalizeCategory(rawName);
+        if (name.isEmpty()) {
+            throw new IllegalArgumentException("Nome de categoria invalido.");
+        }
+        if (name.equals(GENERAL_CATEGORY)) {
+            throw new IllegalArgumentException("A categoria 'general' e a padrao e nao pode ser excluida.");
+        }
+        if (!allCategories().contains(name)) {
+            throw new IllegalArgumentException("Categoria nao encontrada: " + rawName);
+        }
+        int moved = 0;
+        for (Emoji emoji : emojis.values()) {
+            if (emoji.getCategory().equals(name)) {
+                emoji.setCategory(GENERAL_CATEGORY);
+                moved++;
+            }
+        }
+        definedCategories.remove(name);
+        dirty = true;
+        saveEmojis();
+        rebuildSnapshot();
+        return new CategoryDeleteResult(name, moved);
+    }
+
+    /** Move um emoji para uma categoria (cria a categoria se ainda nao existir). */
+    public synchronized CategoryAssignResult addEmojiToCategory(String identifier, String rawCategory) {
+        requireWritable();
+        Emoji emoji = resolveOrThrow(identifier);
+        String category = EmojiUtils.normalizeCategory(rawCategory);
+        if (category.isEmpty()) {
+            throw new IllegalArgumentException("Categoria invalida: " + rawCategory);
+        }
+        boolean created = !allCategories().contains(category);
+        boolean changed = !emoji.getCategory().equals(category);
+        if (created) definedCategories.add(category);
+        if (changed) emoji.setCategory(category);
+        if (created || changed) {
+            dirty = true;
+            saveEmojis();
+        }
+        rebuildSnapshot();
+        return new CategoryAssignResult(emoji, category, created, changed);
+    }
+
+    /** Remove um emoji da categoria atual (volta para "general"). */
+    public synchronized CategoryAssignResult removeEmojiFromCategory(String identifier, String rawCategory) {
+        requireWritable();
+        Emoji emoji = resolveOrThrow(identifier);
+        String current = emoji.getCategory();
+        if (rawCategory != null && !rawCategory.isBlank()) {
+            String category = EmojiUtils.normalizeCategory(rawCategory);
+            if (!category.equals(current)) {
+                throw new IllegalArgumentException(
+                    "O emoji '" + emoji.getId() + "' nao esta em '" + rawCategory + "' (categoria atual: " + current + ")."
                 );
             }
         }
-        categories.computeIfAbsent(emoji.getCategory(), key -> new ArrayList<>()).add(emoji);
-    }
-
-    private int nextFreeCodepoint() {
-        for (int codepoint = EmojiUtils.PUA_START; codepoint <= EmojiUtils.PUA_END; codepoint++) {
-            if (!byCodepoint.containsKey(codepoint)) return codepoint;
+        if (current.equals(GENERAL_CATEGORY)) {
+            throw new IllegalArgumentException("O emoji '" + emoji.getId() + "' ja esta na categoria padrao 'general'.");
         }
-        throw new IllegalStateException("Limite de " + (EmojiUtils.PUA_END - EmojiUtils.PUA_START + 1) + " emojis atingido");
-    }
-
-    /** Registers an emoji at runtime (API); the codepoint is handed out and saved. */
-    public synchronized void register(Emoji emoji) {
-        if (emoji == null || emoji.getId() == null) return;
-
-        Emoji previous = emojis.get(emoji.getId());
-        if (previous != null) {
-            unregister(emoji.getId());
-        }
-
-        if (!emoji.hasCodepoint() || byCodepoint.containsKey(emoji.getCodepoint())) {
-            emoji.setCodepoint(nextFreeCodepoint());
-        }
-        byCodepoint.put(emoji.getCodepoint(), emoji.getId());
-
-        index(emoji);
+        emoji.setCategory(GENERAL_CATEGORY);
         dirty = true;
         saveEmojis();
+        rebuildSnapshot();
+        return new CategoryAssignResult(emoji, GENERAL_CATEGORY, false, true);
     }
 
-    /** Removes an emoji (API), freeing its codepoint. */
-    public synchronized boolean unregister(String id) {
-        Emoji removed = emojis.remove(id);
-        if (removed == null) return false;
-
-        if (removed.getCodeKey() != null) {
-            byCode.remove(removed.getCodeKey(), removed);
+    /** Define/limpa o nome personalizado de um emoji. */
+    public synchronized Emoji setCustomName(String identifier, String rawName) {
+        requireWritable();
+        Emoji emoji = resolveOrThrow(identifier);
+        String name = EmojiUtils.cleanCustomName(rawName);
+        if (rawName != null && !rawName.isBlank() && name == null) {
+            throw new IllegalArgumentException("Nome personalizado invalido.");
         }
-        List<Emoji> category = categories.get(removed.getCategory());
-        if (category != null) {
-            category.remove(removed);
-            if (category.isEmpty()) categories.remove(removed.getCategory());
+        if (name != null) {
+            String conflict = snapshot.search().findConflict(emoji.getId(), emoji.getCode(), name, emoji.getId());
+            if (conflict != null) throw new IllegalArgumentException(conflict);
         }
-        byCodepoint.remove(removed.getCodepoint(), removed.getId());
+        emoji.setCustomName(name);
         dirty = true;
-        return true;
+        saveEmojis();
+        rebuildSnapshot();
+        return emoji;
+    }
+
+    private Emoji resolveOrThrow(String identifier) {
+        Emoji emoji = snapshot.search().resolve(identifier);
+        if (emoji == null) {
+            throw new IllegalArgumentException("Emoji nao encontrado: " + identifier);
+        }
+        return emoji;
+    }
+
+    /** Bloqueia alteracoes enquanto o emojis.yml estiver quebrado (nada seria salvo). */
+    private void requireWritable() {
+        if (broken) {
+            throw new IllegalStateException("O emojis.yml esta com erro; corrija o arquivo antes (veja o console).");
+        }
     }
 
     /* ========================================================
      *  CONSULTAS
      * ======================================================== */
 
-    public synchronized Emoji getEmoji(String id) {
-        return emojis.get(id);
+    public Emoji getEmoji(String id) {
+        if (id == null) return null;
+        return snapshot.byId().get(id.toLowerCase(Locale.ROOT));
     }
 
-    /** Accepts {@code :heart:} and {@code heart}. */
+    /** Aceita {@code :heart:}, {@code heart}, id ou nome personalizado. */
     public Emoji getEmojiByCode(String code) {
-        String key = EmojiUtils.normalizeCode(code);
-        return key == null ? null : byCode.get(key);
+        if (code == null) return null;
+        return snapshot.search().resolve(code);
+    }
+
+    /** Resolve id, codigo ({@code :code:}) ou nome personalizado. */
+    public Emoji resolveEmoji(String query) {
+        if (query == null) return null;
+        return snapshot.search().resolve(query);
     }
 
     public Emoji getEmojiByCodepoint(int codepoint) {
-        String id = byCodepoint.get(codepoint);
-        return id == null ? null : emojis.get(id);
+        return snapshot.byCodepoint().get(codepoint);
     }
 
-    public synchronized List<Emoji> getEmojis() {
-        return new ArrayList<>(emojis.values());
+    public List<Emoji> getEmojis() {
+        return snapshot.emojis();
     }
 
     public List<Emoji> getEmojisByCategory(String category) {
-        return new ArrayList<>(categories.getOrDefault(category, Collections.emptyList()));
+        String key = EmojiUtils.normalizeCategory(category);
+        if (key.isEmpty()) return List.of();
+        return snapshot.byCategory().getOrDefault(key, List.of());
     }
 
-    /** Sorted copy, so the GUI and the commands always list the same order. */
+    /** Categorias existentes (definidas + usadas + "general"), ordenadas. */
     public List<String> getCategories() {
-        List<String> result = new ArrayList<>(categories.keySet());
-        Collections.sort(result, String.CASE_INSENSITIVE_ORDER);
-        return result;
+        return snapshot.categories();
     }
 
     public int getEmojiCount() {
-        return emojis.size();
+        return snapshot.emojis().size();
     }
 
+    /** Busca avancada ordenada por relevancia (ver {@link EmojiSearchIndex}). */
     public List<Emoji> searchEmojis(String query) {
-        List<Emoji> results = new ArrayList<>();
-        if (query == null) return results;
-        String lowerQuery = query.toLowerCase(Locale.ROOT);
-        for (Emoji emoji : emojis.values()) {
-            if (emoji.getId().toLowerCase(Locale.ROOT).contains(lowerQuery) ||
-                emoji.getCode().toLowerCase(Locale.ROOT).contains(lowerQuery) ||
-                emoji.getCategory().toLowerCase(Locale.ROOT).contains(lowerQuery)) {
-                results.add(emoji);
-            }
-        }
-        return results;
+        return snapshot.search().search(query);
+    }
+
+    public List<Emoji> searchEmojis(String query, int limit) {
+        return snapshot.search().search(query, limit);
     }
 
     /* ========================================================
@@ -402,9 +828,8 @@ public class EmojiRegistry {
 
     /**
      * PNG of an emoji inside {@code plugins/Saphira/textures/}. The {@code texture}
-     * field is optional: it defaults to {@code <id>.png}. Only the file name is used
-     * (the folder is flat), which also fixes the old {@code textures/emojis/x.png}
-     * paths from previous versions.
+     * field is optional: it defaults to {@code <id>.png}. Subpasta de categoria
+     * ({@code categoria/arquivo.png}) e suportada; o nome puro tambem funciona.
      */
     public File textureFileOf(Emoji emoji) {
         if (emoji == null) return null;
@@ -438,10 +863,44 @@ public class EmojiRegistry {
     /** Emojis without a PNG in the textures folder: they get no glyph in the pack. */
     public List<Emoji> getEmojisWithoutTexture() {
         List<Emoji> missing = new ArrayList<>();
-        for (Emoji emoji : emojis.values()) {
+        for (Emoji emoji : snapshot.emojis()) {
             if (!hasTexture(emoji)) missing.add(emoji);
         }
         return missing;
+    }
+
+    private boolean isInsideTextures(File file) {
+        try {
+            java.nio.file.Path root = textureFolder.getCanonicalFile().toPath();
+            java.nio.file.Path target = file.getCanonicalFile().toPath();
+            return target.startsWith(root) && !target.equals(root);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private boolean sameFile(File a, File b) {
+        try {
+            return a.getCanonicalFile().equals(b.getCanonicalFile());
+        } catch (IOException e) {
+            return a.getAbsoluteFile().equals(b.getAbsoluteFile());
+        }
+    }
+
+    /** Remove subpastas vazias dentro de textures (nunca a propria textures). */
+    private void cleanupEmptyFolders(File folder) {
+        try {
+            File root = textureFolder.getCanonicalFile();
+            File current = folder == null ? null : folder.getCanonicalFile();
+            while (current != null && !current.equals(root) && current.toPath().startsWith(root.toPath())) {
+                String[] children = current.list();
+                if (children == null || children.length > 0) break;
+                if (!current.delete()) break;
+                current = current.getParentFile();
+            }
+        } catch (IOException ignored) {
+            // limpeza e apenas cosmetica
+        }
     }
 
     private void writeTextureReadme() {
@@ -455,6 +914,8 @@ public class EmojiRegistry {
             "Tamanho recomendado: quadrado (16x16, 32x32, 64x64...) com transparencia.",
             "",
             "O nome pode ser trocado no emojis.yml, no campo 'texture'.",
+            "Categorias e nomes personalizados tambem podem ser definidos pelos comandos",
+            "/saphira emoji add e /saphira category.",
             "Depois rode /saphira pack (cadastra, monta e envia)."
         );
         try (java.io.Writer writer = new java.io.OutputStreamWriter(
@@ -464,8 +925,63 @@ public class EmojiRegistry {
                 writer.write(line + System.lineSeparator());
             }
         } catch (IOException e) {
-            plugin.getLogger().warning("Nao foi possivel criar o LEIA-ME das texturas: " + e.getMessage());
+            logger.warning("Nao foi possivel criar o LEIA-ME das texturas: " + e.getMessage());
         }
+    }
+
+    /* ========================================================
+     *  INDICES / SNAPSHOT
+     * ======================================================== */
+
+    private void rebuildSnapshot() {
+        List<Emoji> list = List.copyOf(emojis.values());
+        Map<String, Emoji> byId = new HashMap<>();
+        Map<Integer, Emoji> byCodepoint = new HashMap<>();
+        Map<String, List<Emoji>> byCategory = new LinkedHashMap<>();
+
+        for (Emoji emoji : list) {
+            byId.put(emoji.getId().toLowerCase(Locale.ROOT), emoji);
+            if (emoji.hasCodepoint()) byCodepoint.put(emoji.getCodepoint(), emoji);
+            byCategory.computeIfAbsent(emoji.getCategory(), key -> new ArrayList<>()).add(emoji);
+        }
+
+        Map<String, List<Emoji>> immutableByCategory = new LinkedHashMap<>();
+        byCategory.forEach((key, value) -> immutableByCategory.put(key, List.copyOf(value)));
+
+        snapshot = new Snapshot(
+            list,
+            Collections.unmodifiableMap(byId),
+            Collections.unmodifiableMap(byCodepoint),
+            Collections.unmodifiableMap(immutableByCategory),
+            List.copyOf(allCategories()),
+            EmojiSearchIndex.of(list)
+        );
+    }
+
+    /** Categorias existentes: "general" + definidas + usadas por emojis. */
+    private List<String> allCategories() {
+        TreeSet<String> all = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        all.add(GENERAL_CATEGORY);
+        all.addAll(definedCategories);
+        for (Emoji emoji : emojis.values()) {
+            all.add(emoji.getCategory());
+        }
+        return new ArrayList<>(all);
+    }
+
+    private Set<Integer> usedCodepoints() {
+        Set<Integer> used = new HashSet<>();
+        for (Emoji emoji : emojis.values()) {
+            if (emoji.hasCodepoint()) used.add(emoji.getCodepoint());
+        }
+        return used;
+    }
+
+    private static Integer freeCodepoint(Set<Integer> used) {
+        for (int codepoint = EmojiUtils.PUA_START; codepoint <= EmojiUtils.PUA_END; codepoint++) {
+            if (!used.contains(codepoint)) return codepoint;
+        }
+        return null;
     }
 
     /* ========================================================
@@ -496,11 +1012,14 @@ public class EmojiRegistry {
         slot = addDefaultEmoji(section, "check", ":check:", "general", slot);
         addDefaultEmoji(section, "cross", ":cross:", "general", slot);
 
+        List<String> categories = List.of("actions", "competition", "general", "racing");
+        emojiConfig.set("categories", categories);
+
         try {
             emojiConfig.save(emojiFile);
-            plugin.getLogger().info("Arquivo de emojis padrao criado em " + emojiFile.getName() + ".");
+            logger.info("Arquivo de emojis padrao criado em " + emojiFile.getName() + ".");
         } catch (IOException e) {
-            plugin.getLogger().severe("Erro ao criar emojis padrao: " + e.getMessage());
+            logger.severe("Erro ao criar emojis padrao: " + e.getMessage());
         }
     }
 

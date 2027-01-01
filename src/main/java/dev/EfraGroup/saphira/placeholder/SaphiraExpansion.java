@@ -2,7 +2,6 @@ package dev.EfraGroup.saphira.placeholder;
 
 import dev.EfraGroup.saphira.Saphira;
 import dev.EfraGroup.saphira.emoji.Emoji;
-import dev.EfraGroup.saphira.emoji.EmojiUtils;
 import me.clip.placeholderapi.expansion.PlaceholderExpansion;
 import org.bukkit.OfflinePlayer;
 import org.jetbrains.annotations.NotNull;
@@ -49,13 +48,10 @@ public class SaphiraExpansion extends PlaceholderExpansion {
     @Override
     public String onRequest(OfflinePlayer player, @NotNull String params) {
         if (params == null || params.isBlank()) return null;
-        String key = EmojiUtils.normalizeCode(params);
-        if (key == null || key.isEmpty()) return null;
-        Emoji emoji = plugin.getEmojiRegistry().getEmojiByCode(key);
-        if (emoji == null) {
-            emoji = plugin.getEmojiRegistry().getEmoji(key);
-        }
-        if (emoji == null) return null;
+        // Aceita id (heart), codigo (:heart: / heart), nome personalizado
+        // (Coracao) e o formato com underline (coracao_vermelho).
+        Emoji emoji = plugin.getEmojiRegistry().resolveEmoji(params);
+        if (emoji == null || !emoji.hasCodepoint()) return null;
         if (player != null && player.isOnline()) {
             if (!plugin.getEmojiManager().canUseEmoji(player.getPlayer(), emoji)) return "";
         } else if (emoji.hasPermission()) {

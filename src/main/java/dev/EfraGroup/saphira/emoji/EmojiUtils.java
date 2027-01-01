@@ -1,5 +1,7 @@
 package dev.EfraGroup.saphira.emoji;
 
+import java.text.Normalizer;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -20,6 +22,9 @@ public final class EmojiUtils {
     public static final int PUA_START = 0xE000;
     /** Last codepoint of the Unicode Private Use Area (BMP). */
     public static final int PUA_END = 0xF8FF;
+
+    /** Tamanho maximo de um nome personalizado (usado so para exibicao/busca). */
+    public static final int MAX_NAME_LENGTH = 48;
 
     /** {@code :code:} written in chat, signs and books. */
     public static final Pattern CODE_PATTERN = Pattern.compile(":([A-Za-z0-9_+\\-]{1,32}):");
@@ -65,6 +70,47 @@ public final class EmojiUtils {
     public static String formatCode(String name) {
         String code = normalizeCode(name);
         return code == null || code.isEmpty() ? "" : ":" + code + ":";
+    }
+
+    /**
+     * Chave de busca/comparacao de nomes personalizados: minuscula, sem acentos
+     * e com espacos colapsados. Nao mexe em {@code _} nem {@code -}, para nao
+     * confundir nomes diferentes.
+     */
+    public static String normalizeName(String raw) {
+        if (raw == null) return null;
+        String value = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
+            .replaceAll("\\p{M}", "")
+            .toLowerCase(Locale.ROOT)
+            .replaceAll("\\s+", " ");
+        return value.isBlank() ? null : value;
+    }
+
+    /**
+     * Chave canonica de categoria ({@code "Racing"} -> {@code "racing"},
+     * {@code "Minha Categoria"} -> {@code "minha_categoria"}). Vazio quando o
+     * texto nao tem nenhuma letra/numero.
+     */
+    public static String normalizeCategory(String raw) {
+        if (raw == null) return "";
+        return TextureFiles.toId(raw);
+    }
+
+    /**
+     * Limpa um nome personalizado vindo de comando/config: remove caracteres de
+     * controle e de formatacao ({@code §}) e limita ao tamanho maximo.
+     *
+     * @return o nome limpo, ou {@code null} quando vazio
+     */
+    public static String cleanCustomName(String raw) {
+        if (raw == null) return null;
+        String value = raw
+            .replaceAll("\u00A7[0-9a-fk-orA-FK-ORxX]", "")
+            .replaceAll("[\\p{Cntrl}\\u00A7]", "")
+            .trim()
+            .replaceAll("\\s+", " ");
+        if (value.isEmpty()) return null;
+        return value.length() > MAX_NAME_LENGTH ? value.substring(0, MAX_NAME_LENGTH) : value;
     }
 
     /** Replaces every {@code :code:} of a plain string, ignoring permissions. */

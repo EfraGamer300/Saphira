@@ -24,8 +24,22 @@ public final class TextureFiles {
         return id.length() > 32 ? id.substring(0, 32) : id;
     }
 
+    /**
+     * Dimensoes (largura, altura) lidas do cabecalho IHDR de um PNG, ou
+     * {@code null} quando os bytes nao sao um PNG valido.
+     */
+    public static int[] pngSize(byte[] data) {
+        if (data == null || data.length < 24
+                || data[0] != (byte) 0x89 || data[1] != 'P' || data[2] != 'N' || data[3] != 'G') {
+            return null;
+        }
+        java.nio.ByteBuffer header = java.nio.ByteBuffer.wrap(data, 16, 8);
+        return new int[] { header.getInt(), header.getInt() };
+    }
+
     /** {@code null} se a imagem serve para o pack, senao o motivo da recusa. */
     public static String problem(byte[] data) {
+        if (data == null) return "arquivo vazio";
         if (data.length > MAX_BYTES) return "arquivo maior que 1 MB";
         if (data.length < 24 || data[0] != (byte) 0x89 || data[1] != 'P' || data[2] != 'N' || data[3] != 'G') {
             return "nao e um PNG";

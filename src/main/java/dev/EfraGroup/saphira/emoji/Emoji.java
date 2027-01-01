@@ -12,6 +12,8 @@ public class Emoji {
     /** Pixel size of the PNG, only informative (used in the missing texture report). */
     private int size;
     private String category;
+    /** Nome personalizado opcional (exibicao e busca); {@code null} = usar o id. */
+    private String customName;
     private boolean animated;
     private boolean glow;
     private String permission;
@@ -74,7 +76,26 @@ public class Emoji {
     }
 
     public void setCategory(String category) {
-        this.category = category == null || category.isBlank() ? "general" : category;
+        String normalized = EmojiUtils.normalizeCategory(category);
+        this.category = normalized.isEmpty() ? "general" : normalized;
+    }
+
+    /** Nome personalizado configurado, ou {@code null} quando o emoji usa o id. */
+    public String getCustomName() {
+        return customName;
+    }
+
+    public void setCustomName(String customName) {
+        this.customName = EmojiUtils.cleanCustomName(customName);
+    }
+
+    public boolean hasCustomName() {
+        return customName != null && !customName.isBlank();
+    }
+
+    /** Nome mostrado em buscas, menus e listagens: personalizado ou o id. */
+    public String getDisplayName() {
+        return hasCustomName() ? customName : id;
     }
 
     public boolean isAnimated() {
@@ -146,6 +167,7 @@ public class Emoji {
                 "id='" + id + '\'' +
                 ", code='" + code + '\'' +
                 ", category='" + category + '\'' +
+                ", name='" + customName + '\'' +
                 ", codepoint=" + codepoint +
                 '}';
     }

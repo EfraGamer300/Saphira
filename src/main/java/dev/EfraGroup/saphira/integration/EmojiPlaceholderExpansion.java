@@ -79,11 +79,13 @@ public class EmojiPlaceholderExpansion extends PlaceholderExpansion {
             return null;
         }
 
-        Emoji emoji = plugin.getEmojiRegistry().getEmoji(params);
-        if (emoji == null) {
-            emoji = plugin.getEmojiRegistry().getEmojiByCode(params);
+        Emoji emoji = plugin.getEmojiRegistry().resolveEmoji(params);
+        if (emoji == null || !emoji.hasCodepoint()) return null;
+        if (player != null && player.isOnline()) {
+            if (!plugin.getEmojiManager().canUseEmoji(player.getPlayer(), emoji)) return "";
+        } else if (emoji.hasPermission()) {
+            return "";
         }
-
-        return emoji != null && emoji.hasCodepoint() ? emoji.getCharacter() : null;
+        return emoji.getCharacter();
     }
 }

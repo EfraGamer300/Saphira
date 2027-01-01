@@ -5,6 +5,9 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.entity.Player;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,7 +17,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Turns {@code :code:} into emoji characters, respecting permissions and the
- * anti spam limit from the config.
+ * anti spam limit from the config. Usado pelo chat, placas, livros e TAB; todos
+ * leem o mesmo snapshot do {@link EmojiRegistry}.
  */
 public class EmojiManager {
 
@@ -23,6 +27,7 @@ public class EmojiManager {
      * fora. Os dois motivos sao separados porque a mensagem mostrada ao jogador e
      * diferente (permissao x anti-spam).
      *
+     * @param component componente processado
      * @param replaced  emojis que viraram caractere
      * @param denied    codigos de emojis que o jogador nao pode usar
      * @param overLimit codigos que passaram de {@code max-per-message}
@@ -35,11 +40,16 @@ public class EmojiManager {
         }
     }
 
-    private final Saphira plugin;
+    private final EmojiRegistry registry;
     private final Map<UUID, String> playerFavorites = new ConcurrentHashMap<>();
 
     public EmojiManager(Saphira plugin) {
-        this.plugin = plugin;
+        this(plugin.getEmojiRegistry());
+    }
+
+    /** Construtor sem Bukkit, usado pelos testes. */
+    public EmojiManager(EmojiRegistry registry) {
+        this.registry = registry;
     }
 
     /* ========================================================
@@ -53,36 +63,7 @@ public class EmojiManager {
      * @param limit maximum emojis in this text, {@code <= 0} for no limit
      */
     public ProcessResult process(Player player, Component message, int limit) {
-        if (message == null) return new ProcessResult(null, 0, 0, 0);
-
-        EmojiRegistry registry = plugin.getEmojiRegistry();
-        boolean baseAllowed = player == null || canUseEmoji(player, null);
-        java.util.Set<String> allowedExtra = allowedExtraPermissions(player);
-        AtomicInteger replaced = new AtomicInteger();
-        AtomicInteger denied = new AtomicInteger();
-        AtomicInteger overLimit = new AtomicInteger();
-
-        Component processed = message.replaceText(builder -> builder
-            .match(EmojiUtils.CODE_PATTERN)
-            .replacement((match, original) -> {
-                Emoji emoji = registry.getEmojiByCode(match.group(1));
-                if (emoji == null) {
-                    return original; // not an emoji: keep the text as it is
-                }
-                if (!canUseEmojiFast(baseAllowed, allowedExtra, emoji)) {
-                    denied.incrementAndGet();
-                    return original;
-                }
-                if (limit > 0 && replaced.get() >= limit) {
-                    overLimit.incrementAndGet();
-                    return original;
-                }
-                replaced.incrementAndGet();
-                return Component.text(emoji.getCharacter()).color(NamedTextColor.WHITE);
-            })
-        );
-
-        return new ProcessResult(processed, replaced.get(), denied.get(), overLimit.get());
+        return processInternal(player, message, limit, true);
     }
 
     /**
@@ -91,11 +72,25 @@ public class EmojiManager {
      * placa tinta o texto; sem cor o glifo usa as cores da propria textura.
      */
     public ProcessResult processForSign(Player player, Component message, int limit) {
+        return processInternal(player, message, limit, false);
+    }
+
+    /**
+     * Traducao para a lista de jogadores (TAB): sem limite de quantidade, cor
+     * branca (a textura aparece com as cores originais) e permissoes iguais as
+     * do chat. Funciona mesmo com {@code emoji.chat-enabled: false}.
+     */
+    public ProcessResult processForTab(Player player, Component message) {
+        return processInternal(player, message, 0, true);
+    }
+
+    private ProcessResult processInternal(Player player, Component message, int limit, boolean white) {
         if (message == null) return new ProcessResult(null, 0, 0, 0);
 
-        EmojiRegistry registry = plugin.getEmojiRegistry();
-        boolean baseAllowed = player == null || canUseEmoji(player, null);
-        java.util.Set<String> allowedExtra = allowedExtraPermissions(player);
+        boolean baseAllowed = player == null || player.hasPermission("saphira.use");
+        // Cache por chamada: so consulta a permissao extra de emojis que aparecem
+        // na mensagem (antes era um loop sobre todos os emojis a cada mensagem).
+        Map<String, Boolean> permissionCache = new HashMap<>();
         AtomicInteger replaced = new AtomicInteger();
         AtomicInteger denied = new AtomicInteger();
         AtomicInteger overLimit = new AtomicInteger();
@@ -103,11 +98,11 @@ public class EmojiManager {
         Component processed = message.replaceText(builder -> builder
             .match(EmojiUtils.CODE_PATTERN)
             .replacement((match, original) -> {
-                Emoji emoji = registry.getEmojiByCode(match.group(1));
-                if (emoji == null) {
-                    return original;
+                Emoji emoji = registry.resolveEmoji(match.group(1));
+                if (emoji == null || !emoji.hasCodepoint()) {
+                    return original; // not an emoji: keep the text as it is
                 }
-                if (!canUseEmojiFast(baseAllowed, allowedExtra, emoji)) {
+                if (!canUseFast(player, baseAllowed, permissionCache, emoji)) {
                     denied.incrementAndGet();
                     return original;
                 }
@@ -116,7 +111,7 @@ public class EmojiManager {
                     return original;
                 }
                 replaced.incrementAndGet();
-                return Component.text(emoji.getCharacter()).color(null);
+                return Component.text(emoji.getCharacter()).color(white ? NamedTextColor.WHITE : null);
             })
         );
 
@@ -127,10 +122,12 @@ public class EmojiManager {
     public String processText(Player player, String message) {
         if (message == null) return null;
 
-        EmojiRegistry registry = plugin.getEmojiRegistry();
+        boolean baseAllowed = player == null || player.hasPermission("saphira.use");
+        Map<String, Boolean> permissionCache = new HashMap<>();
         return EmojiUtils.replaceCodes(message, key -> {
-            Emoji emoji = registry.getEmojiByCode(key);
-            if (emoji == null || !canUseEmoji(player, emoji)) return null;
+            Emoji emoji = registry.resolveEmoji(key);
+            if (emoji == null || !emoji.hasCodepoint()) return null;
+            if (!canUseFast(player, baseAllowed, permissionCache, emoji)) return null;
             return emoji.getCharacter();
         });
     }
@@ -154,20 +151,16 @@ public class EmojiManager {
         return !emoji.hasPermission() || player.hasPermission(emoji.getPermission());
     }
 
-    private boolean canUseEmojiFast(boolean baseAllowed, java.util.Set<String> allowedExtra, Emoji emoji) {
+    private boolean canUseFast(Player player, boolean baseAllowed, Map<String, Boolean> cache, Emoji emoji) {
         if (emoji == null) return false;
         if (!baseAllowed) return false;
         if (!emoji.hasPermission()) return true;
-        return allowedExtra != null && allowedExtra.contains(emoji.getPermission());
-    }
-
-    private java.util.Set<String> allowedExtraPermissions(Player player) {
-        if (player == null) return null;
-        java.util.Set<String> allowed = new java.util.HashSet<>();
-        for (Emoji emoji : plugin.getEmojiRegistry().getEmojis()) {
-            if (emoji.hasPermission() && player.hasPermission(emoji.getPermission())) {
-                allowed.add(emoji.getPermission());
-            }
+        if (player == null) return false;
+        String permission = emoji.getPermission();
+        Boolean allowed = cache.get(permission);
+        if (allowed == null) {
+            allowed = player.hasPermission(permission);
+            cache.put(permission, allowed);
         }
         return allowed;
     }
@@ -175,15 +168,15 @@ public class EmojiManager {
     /** How many emojis of a text the player is allowed to use (used by the GUI). */
     public int countUsableEmojis(Player player) {
         int count = 0;
-        for (Emoji emoji : plugin.getEmojiRegistry().getEmojis()) {
+        for (Emoji emoji : registry.getEmojis()) {
             if (canUseEmoji(player, emoji)) count++;
         }
         return count;
     }
 
     public List<Emoji> getUsableEmojis(Player player) {
-        List<Emoji> usable = new java.util.ArrayList<>();
-        for (Emoji emoji : plugin.getEmojiRegistry().getEmojis()) {
+        List<Emoji> usable = new ArrayList<>();
+        for (Emoji emoji : registry.getEmojis()) {
             if (canUseEmoji(player, emoji)) {
                 usable.add(emoji);
             }
@@ -192,11 +185,11 @@ public class EmojiManager {
     }
 
     public Set<String> getCategories() {
-        return new java.util.LinkedHashSet<>(plugin.getEmojiRegistry().getCategories());
+        return new LinkedHashSet<>(registry.getCategories());
     }
 
     public List<Emoji> getEmojisByCategory(String category) {
-        return plugin.getEmojiRegistry().getEmojisByCategory(category);
+        return registry.getEmojisByCategory(category);
     }
 
     /* ========================================================
