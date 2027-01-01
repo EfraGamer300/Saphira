@@ -104,7 +104,7 @@ cp build/libs/Saphira-*.jar plugins/
 **Primeiro inicio:**
 1. O plugin cria `plugins/Saphira/emojis.yml` e `plugins/Saphira/textures/`
 2. Coloque as PNGs em `plugins/Saphira/textures/<id>.png` (veja o LEIA-ME da pasta)
-3. Rode `/saphira pack`: monta o pack, gera o zip e distribui
+3. Rode `/saphira pack`: cadastra as PNGs novas, monta o zip e envia (ou use `/saphira add <nome> <url> [categoria]`)
 4. Confira o console: ele diz quantos emojis entraram, o `pack_format`, a URL e quem recusou o pack
 
 ---

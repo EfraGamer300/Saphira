@@ -1,5 +1,8 @@
 package dev.EfraGroup.saphira.commands;
 
+import dev.EfraGroup.saphira.emoji.TextureDownloader;
+import dev.EfraGroup.saphira.emoji.TextureFiles;
+import java.io.IOException;
 import dev.EfraGroup.saphira.Saphira;
 import dev.EfraGroup.saphira.emoji.Emoji;
 import dev.EfraGroup.saphira.resource.ResourcePackDelivery;
@@ -19,7 +22,7 @@ import java.util.Locale;
 public class SaphiraCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
-        "gui", "list", "info", "search", "categories", "pack", "reload", "give"
+        "gui", "list", "info", "search", "categories", "add", "pack", "reload", "give"
     );
 
     private final Saphira plugin;
@@ -63,6 +66,10 @@ public class SaphiraCommand implements CommandExecutor, TabCompleter {
                 if (!hasAdmin(sender)) return true;
                 return generatePack(sender);
 
+            case "add":
+                if (!hasAdmin(sender)) return true;
+                return addEmoji(sender, args);
+
             case "gui":
             case "menu":
                 if (!(sender instanceof Player player)) {
@@ -93,7 +100,8 @@ public class SaphiraCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(ChatColor.YELLOW + "/saphira search <query>" + ChatColor.WHITE + " - Buscar emoji");
         if (sender.hasPermission("saphira.admin")) {
             sender.sendMessage(ChatColor.YELLOW + "/saphira reload" + ChatColor.WHITE + " - Recarregar config e emojis");
-            sender.sendMessage(ChatColor.YELLOW + "/saphira pack" + ChatColor.WHITE + " - Gerar e distribuir o resource pack");
+            sender.sendMessage(ChatColor.YELLOW + "/saphira pack" + ChatColor.WHITE + " - Cadastrar PNGs, gerar e enviar o pack");
+            sender.sendMessage(ChatColor.YELLOW + "/saphira add <nome> <url> [categoria]" + ChatColor.WHITE + " - Adicionar por link");
         }
     }
 
@@ -101,9 +109,40 @@ public class SaphiraCommand implements CommandExecutor, TabCompleter {
      *  PACK
      * ======================================================== */
 
+    private boolean addEmoji(CommandSender sender, String[] args) {
+        if (args.length < 3) {
+            sender.sendMessage(ChatColor.RED + "Use: /saphira add <nome> <url> [categoria]");
+            return true;
+        }
+        String id = TextureFiles.toId(args[1]);
+        if (id.isEmpty()) {
+            sender.sendMessage(ChatColor.RED + "Nome invalido: use letras ou numeros.");
+            return true;
+        }
+        String category = args.length > 3 ? TextureFiles.toId(args[3]) : "";
+
+        sender.sendMessage(ChatColor.YELLOW + "Baixando textura...");
+        plugin.getServer().getAsyncScheduler().runNow(plugin, task -> {
+            try {
+                plugin.getEmojiRegistry().addTexture(id, category, TextureDownloader.download(args[2]));
+            } catch (IOException | IllegalArgumentException e) {
+                reply(sender, ChatColor.RED + "Nao foi possivel adicionar: " + e.getMessage());
+                return;
+            }
+            reply(sender, ChatColor.GREEN + "Emoji :" + id + ": cadastrado.");
+            generatePack(sender);
+        });
+        return true;
+    }
+
+    private void reply(CommandSender sender, String message) {
+        plugin.getServer().getGlobalRegionScheduler().execute(plugin, () -> sender.sendMessage(message));
+    }
+
     private boolean generatePack(CommandSender sender) {
         sender.sendMessage(ChatColor.YELLOW + "Gerando resource pack...");
         plugin.getServer().getAsyncScheduler().runNow(plugin, task -> {
+            plugin.getEmojiRegistry().loadEmojis();
             ResourcePackGenerator generator = plugin.getResourcePackGenerator();
             ResourcePackGenerator.ResourcePackResult result = generator.generate();
             plugin.getServer().getGlobalRegionScheduler().execute(plugin, () -> {
