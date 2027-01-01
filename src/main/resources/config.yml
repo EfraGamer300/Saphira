@@ -84,3 +84,31 @@ emoji:
   # Pode ser sobrescrito por emoji no emojis.yml (height/ascent).
   font-height: 9
   font-ascent: 7
+
+# ---------------------------------------------------------------
+# TAB (lista de jogadores)
+#
+# Cabecalho e rodape do TAB com os mesmos emojis do chat. Funciona
+# independente de emoji.chat-enabled e usa as mesmas texturas do pack.
+# Cada linha aceita:
+#   :codigo:       emoji do Saphira (ex: :heart:)
+#   %img_<emoji>%  placeholder do PlaceholderAPI, se instalado
+#   & / §          cores e formatacao
+#   outros placeholders do PlaceholderAPI (ex: %player_name%)
+#
+# Desligado por padrao para nao sobrescrever o TAB de outro plugin.
+# Com PlaceholderAPI + outro plugin de TAB, use %img_<emoji>% la.
+# ---------------------------------------------------------------
+tab:
+  enabled: false
+
+  # Intervalo de atualizacao (ticks). 20 = 1 segundo.
+  update-interval-ticks: 20
+
+  header:
+    - "&b&lSaphira &7- Emojis"
+    - ":star: &fBem-vindo ao servidor! :fire:"
+
+  footer:
+    - "&7Digite :heart: no chat para usar emojis."
+    - "&7Exemplo de placeholder: %img_star%"

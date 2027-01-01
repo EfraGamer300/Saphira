@@ -138,4 +138,26 @@ public class ConfigManager {
     public int getMaxEmojisPerMessage() {
         return maxEmojisPerMessage;
     }
+
+    /* ========================================================
+     *  TAB (lista de jogadores)
+     * ======================================================== */
+
+    /** Liga/desliga o cabecalho e rodape do TAB com emojis (independente do chat). */
+    public boolean isTabEnabled() {
+        return config().getBoolean("tab.enabled", false);
+    }
+
+    /** Intervalo de atualizacao do TAB em ticks (minimo 1). */
+    public int getTabUpdateIntervalTicks() {
+        return Math.max(1, config().getInt("tab.update-interval-ticks", 20));
+    }
+
+    public java.util.List<String> getTabHeaderLines() {
+        return config().getStringList("tab.header");
+    }
+
+    public java.util.List<String> getTabFooterLines() {
+        return config().getStringList("tab.footer");
+    }
 }
